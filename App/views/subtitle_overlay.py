@@ -62,12 +62,13 @@ class HoverCard(QFrame):
 
     definition_ready = Signal(object)  # word, emitted from a background thread
 
-    def __init__(self, controller, get_src_lang, get_tgt_lang):
+    def __init__(self, controller, get_src_lang, get_tgt_lang, hide_timer):
         super().__init__(None, Qt.WindowType.FramelessWindowHint | Qt.WindowType.Tool
                           | Qt.WindowType.WindowStaysOnTopHint)
         self._controller = controller
         self._get_src_lang = get_src_lang
         self._get_tgt_lang = get_tgt_lang
+        self._hide_timer = hide_timer
         self.setStyleSheet(
             f"QFrame {{ background: {Theme.CARD_BG}; border: 1px solid {Theme.BORDER}; "
             f"border-radius: 10px; }}"
@@ -106,6 +107,14 @@ class HoverCard(QFrame):
         layout.addWidget(self._error)
 
         self._current_word = None
+
+    def enterEvent(self, event):
+        self._hide_timer.stop()
+        super().enterEvent(event)
+
+    def leaveEvent(self, event):
+        self._hide_timer.start(150)
+        super().leaveEvent(event)
 
     def show_for(self, word_obj, anchor_global_pos: QPoint):
         self._current_word = word_obj
@@ -374,9 +383,14 @@ class SubtitleOverlay(QWidget):
         inner.addWidget(self._flow_container)
         inner.addWidget(self._translation_label)
 
-        self._hover_card = HoverCard(controller, self._get_src_lang, self._get_tgt_lang)
         self._hide_hover_timer = QTimer(self)
         self._hide_hover_timer.setSingleShot(True)
+        self._hover_card = HoverCard(
+            controller,
+            self._get_src_lang,
+            self._get_tgt_lang,
+            self._hide_hover_timer,
+        )
         self._hide_hover_timer.timeout.connect(self._hover_card.hide)
 
         self._words: list = []

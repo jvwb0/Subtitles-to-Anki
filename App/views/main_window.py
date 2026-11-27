@@ -1,13 +1,14 @@
-# views/main_window.py
-"""Main control window: device/model/language selection, start/stop, transcript log."""
+"""Modern HTML/CSS/JavaScript companion window for the desktop application."""
 
 import gc
+import json
+from pathlib import Path
 
-from PySide6.QtCore import Qt, QTimer, Signal
-from PySide6.QtWidgets import (
-    QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, QGridLayout,
-    QLabel, QComboBox, QCheckBox, QPushButton, QTextEdit, QSizePolicy,
-)
+from PySide6.QtCore import QObject, Qt, QTimer, Signal, Slot
+from PySide6.QtGui import QDesktopServices
+from PySide6.QtWebChannel import QWebChannel
+from PySide6.QtWebEngineWidgets import QWebEngineView
+from PySide6.QtWidgets import QMainWindow
 
 from controllers.app_controller import AppController
 from models.config import TranscriptionConfig
@@ -20,412 +21,325 @@ from views.subtitle_overlay import SubtitleOverlay
 from views.theme import Theme
 
 logger = get_logger(__name__)
-MAX_TRANSCRIPT_CHARS = 20_000  # cap so the widget can't grow unbounded over a long session
-CAPTION_TICK_MS = 100  # how often caption expiry is checked
+MAX_TRANSCRIPT_CHARS = 20_000
+CAPTION_TICK_MS = 100
+
+
+class MainBridge(QObject):
+    status_changed = Signal(str)
+    captions_changed = Signal(str)
+    translation_changed = Signal(str)
+    transcript_changed = Signal(str)
+    snapshot_changed = Signal(str)
+
+    def __init__(self, window):
+        super().__init__()
+        self.window = window
+
+    @Slot(result=str)
+    def snapshot(self):
+        return json.dumps(self.window.snapshot())
+
+    @Slot(str)
+    def update_setting(self, payload):
+        try:
+            data = json.loads(payload)
+            if "translation" in data:
+                self.window.set_dual_subtitles(bool(data["translation"]))
+            if "language" in data:
+                self.window.set_language(str(data["language"]))
+            if "model" in data:
+                self.window.set_model(str(data["model"]))
+            if "device" in data:
+                self.window.set_device(int(data["device"]))
+            if "gpu" in data:
+                self.window.set_gpu(bool(data["gpu"]))
+            if "save_wav" in data:
+                self.window.set_save_wav(bool(data["save_wav"]))
+            self.window.bridge.snapshot_changed.emit(json.dumps(self.window.snapshot()))
+        except Exception:
+            logger.exception("Failed to apply frontend setting")
+
+    @Slot(int, int)
+    def resize(self, width, height):
+        self.window.resize(width, height)
+
+    @Slot()
+    def start(self):
+        self.window.start_from_frontend()
+
+    @Slot()
+    def stop(self):
+        self.window.stop_from_frontend()
+
+    @Slot()
+    def clear(self):
+        self.window.clear_from_frontend()
+
+    @Slot()
+    def unload(self):
+        self.window.unload_from_frontend()
+
+    @Slot()
+    def load(self):
+        self.window.load_from_frontend()
+
+    @Slot(str)
+    def open_url(self, url):
+        QDesktopServices.openUrl(url)
 
 
 class MainWindow(QMainWindow):
-    # Background threads (transcription loop) emit through this signal;
-    # Qt automatically queues the delivery onto the GUI thread.
     _words_ready = Signal(list)
     _partial_ready = Signal(list)
 
     def __init__(self):
         super().__init__()
-        self.setWindowTitle("Live Transcriber")
-        self.resize(640, 720)
-
+        self.setWindowTitle("Subtitles to Anki")
+        self.resize(400, 520)
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
 
         self.controller = AppController()
-        self.overlay = SubtitleOverlay(self.controller, get_source_lang=self._get_transcription_lang)
+        self.overlay = SubtitleOverlay(
+            self.controller,
+            get_source_lang=self._get_transcription_lang,
+        )
 
         self.is_running = False
         self.model_loaded = False
         self._captions = CaptionBuilder()
-        self._shown_texts: list[str] = []
-        self._caption_timer = QTimer(self)
-        self._caption_timer.timeout.connect(self._refresh_overlay)
+        self._shown_texts = []
         self._transcript_committed = ""
         self._transcript_partial = ""
+        self._language = "pt"
+        self._model = "small"
+        self._device_id = None
+        self._use_gpu = True
+        self._save_wav = False
 
+        self._caption_timer = QTimer(self)
+        self._caption_timer.timeout.connect(self._refresh_overlay)
         self._words_ready.connect(self._on_words_main_thread)
         self._partial_ready.connect(self._on_partial_main_thread)
 
-        self._has_psutil = False
-        try:
-            import psutil
-            self._psutil_process = psutil.Process()
-            self._has_psutil = True
-        except ImportError:
-            pass
+        self.bridge = MainBridge(self)
+        self.web = QWebEngineView()
+        self.web.setContextMenuPolicy(Qt.ContextMenuPolicy.NoContextMenu)
+        self.web.page().javaScriptConsoleMessage = self._web_console_message
 
-        self._build_ui()
-        self._refresh_devices()
+        self.channel = QWebChannel(self.web.page())
+        self.channel.registerObject("bridge", self.bridge)
+        self.web.page().setWebChannel(self.channel)
+
+        self.setCentralWidget(self.web)
+        html = Path(__file__).resolve().parent / "web" / "main.html"
+        self.web.setUrl(html.as_uri())
+
         apply_windows_backdrop(self, dark=Theme.IS_DARK)
 
-        if self._has_psutil:
-            self._ram_timer = QTimer(self)
-            self._ram_timer.timeout.connect(self._update_ram_label)
-            self._ram_timer.start(2000)
+    def _web_console_message(self, level, message, line, source):
+        if "Qt WebChannel" in message or "bridge" in message.lower() or "error" in message.lower():
+            logger.error(
+                "Frontend console: %s (line %s, %s)",
+                message,
+                line,
+                source,
+            )
 
-    # ==================================================================
-    # UI construction
-    # ==================================================================
+    def snapshot(self):
+        devices = AudioDeviceService.list_loopback_devices()
+        if not devices:
+            devices = []
+        return {
+            "status": "Listening" if self.is_running else ("Ready" if self.model_loaded else "Idle"),
+            "language": self._language,
+            "languages": [{"name": name, "code": code} for name, code in LANGUAGES],
+            "models": [{"name": name, "description": description} for name, description in MODEL_INFO.items()],
+            "devices": [{"id": device_id, "name": name} for device_id, name in devices],
+            "model_loaded": self.model_loaded,
+            "model": self._model,
+            "device": self._device_id,
+            "running": self.is_running,
+            "english": self.controller.is_dual_subtitle_enabled,
+            "gpu": self._use_gpu,
+            "save_wav": self._save_wav,
+        }
 
-    def _build_ui(self):
-        central = QWidget()
-        central.setStyleSheet(f"background: {Theme.rgba(Theme.WINDOW_BG, 242)};")
-        self.setCentralWidget(central)
-        root = QVBoxLayout(central)
-        root.setContentsMargins(16, 16, 16, 16)
-        root.setSpacing(12)
+    def set_language(self, language):
+        self._language = language
 
-        root.addLayout(self._build_settings_grid())
-        root.addLayout(self._build_action_buttons())
-        root.addLayout(self._build_status_row())
-        root.addWidget(self._build_transcript_box())
+    def set_model(self, model):
+        self._model = model
 
-        footer = QLabel("💡 Audio buffer capped at 5 min (~65 MB RAM) — safe for long recordings")
-        footer.setProperty("role", "muted")
-        root.addWidget(footer)
+    def set_device(self, device_id):
+        self._device_id = device_id
 
-    def _build_settings_grid(self) -> QGridLayout:
-        grid = QGridLayout()
-        grid.setHorizontalSpacing(10)
-        grid.setVerticalSpacing(8)
+    def set_gpu(self, enabled):
+        self._use_gpu = enabled
 
-        # ── device ─────────────────────────────────────────────────
-        grid.addWidget(QLabel("Loopback device:"), 0, 0)
-        self.device_combo = QComboBox()
-        grid.addWidget(self.device_combo, 0, 1, 1, 2)
-        refresh_btn = QPushButton("↻")
-        refresh_btn.setFixedWidth(36)
-        refresh_btn.setToolTip("Re-scan audio devices\n(use if you plug in new hardware)")
-        refresh_btn.clicked.connect(self._refresh_devices)
-        grid.addWidget(refresh_btn, 0, 3)
+    def set_save_wav(self, enabled):
+        self._save_wav = enabled
 
-        # ── model + language ─────────────────────────────────────────
-        grid.addWidget(QLabel("Model:"), 1, 0)
-        self.model_combo = QComboBox()
-        self.model_combo.addItems(list(MODEL_INFO.keys()))
-        self.model_combo.setCurrentText("small")
-        self.model_combo.currentTextChanged.connect(self._on_model_select)
-        grid.addWidget(self.model_combo, 1, 1)
+    def _get_transcription_lang(self):
+        return self._language
 
-        self.model_info_label = QLabel(MODEL_INFO["small"])
-        self.model_info_label.setProperty("role", "muted")
-        grid.addWidget(self.model_info_label, 2, 1, 1, 2)
-
-        grid.addWidget(QLabel("Language:"), 1, 2)
-        self.lang_combo = QComboBox()
-        for name, code in LANGUAGES:
-            self.lang_combo.addItem(f"{name} ({code})", code)
-        grid.addWidget(self.lang_combo, 1, 3)
-
-        # ── GPU + WAV save ────────────────────────────────────────────
-        self.gpu_check = QCheckBox("Use GPU (CUDA)")
-        self.gpu_check.setChecked(True)
-        self.gpu_check.setToolTip("Uses float16 on GPU when available, falls back to CPU otherwise")
-        grid.addWidget(self.gpu_check, 3, 0, 1, 2)
-
-        self.save_wav_check = QCheckBox("Save recording to WAV")
-        self.save_wav_check.setToolTip("Save last 5 min of audio to disk after stopping\n(buffer is capped, no RAM impact)")
-        grid.addWidget(self.save_wav_check, 3, 2, 1, 2)
-
-        # -- translate --
-        self.translate_check = QCheckBox("English only (replace original)")
-        self.translate_check.setToolTip(
-            "Use Whisper to transcribe speech directly into English instead of showing the original language."
-        )
-        self.translate_check.toggled.connect(self._on_translate_toggle)
-        grid.addWidget(self.translate_check, 4, 1, 1, 2)
-
-        self.dual_sub_check = QCheckBox("Dual captions: add English")
-        self.dual_sub_check.setToolTip(
-            "Keep the original-language captions and add an English translation below them. Requires internet."
-        )
-        self.dual_sub_check.toggled.connect(self._on_dual_subtitle_toggle)
-        grid.addWidget(self.dual_sub_check, 5, 1, 1, 2)
-
-        grid.setColumnStretch(1, 1)
-        return grid
-
-    def _build_action_buttons(self) -> QHBoxLayout:
-        row = QHBoxLayout()
-
-        self.load_btn = QPushButton("Load Model")
-        self.load_btn.setProperty("variant", "primary")
-        self.load_btn.clicked.connect(self._load_model)
-        row.addWidget(self.load_btn)
-
-        self.start_btn = QPushButton("Start")
-        self.start_btn.setProperty("variant", "success")
-        self.start_btn.setEnabled(False)
-        self.start_btn.clicked.connect(self._start)
-        row.addWidget(self.start_btn)
-
-        self.stop_btn = QPushButton("Stop")
-        self.stop_btn.setProperty("variant", "danger")
-        self.stop_btn.setEnabled(False)
-        self.stop_btn.clicked.connect(self._stop)
-        row.addWidget(self.stop_btn)
-
-        clear_btn = QPushButton("Clear")
-        clear_btn.setToolTip("Clear transcript text and subtitle overlay")
-        clear_btn.clicked.connect(self._clear)
-        row.addWidget(clear_btn)
-
-        self.unload_btn = QPushButton("Unload Model")
-        self.unload_btn.setToolTip("Free VRAM/RAM by unloading Whisper model\n(must reload before starting again)")
-        self.unload_btn.setEnabled(False)
-        self.unload_btn.clicked.connect(self._unload_model)
-        row.addWidget(self.unload_btn)
-
-        row.addStretch(1)
-        return row
-
-    def _build_status_row(self) -> QHBoxLayout:
-        row = QHBoxLayout()
-        self.status_label = QLabel("Idle")
-        self.status_label.setProperty("role", "status")
-        row.addWidget(self.status_label)
-        row.addStretch(1)
-
-        if self._has_psutil:
-            self.ram_label = QLabel("RAM: — MB")
-            self.ram_label.setProperty("role", "muted")
-            row.addWidget(self.ram_label)
-        else:
-            note = QLabel("(install psutil for RAM monitor)")
-            note.setProperty("role", "muted")
-            row.addWidget(note)
-        return row
-
-    def _build_transcript_box(self) -> QTextEdit:
-        self.transcript = QTextEdit()
-        self.transcript.setReadOnly(True)
-        self.transcript.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
-        return self.transcript
-
-    # ==================================================================
-    # Getters (grouped together)
-    # ==================================================================
-
-    def _get_transcription_lang(self) -> str:
-        return self.lang_combo.currentData() or "en"
-
-    # ==================================================================
-    # Device list
-    # ==================================================================
-
-    def _refresh_devices(self):
-        self._devices = AudioDeviceService.list_loopback_devices()
-        self.device_combo.clear()
-        for idx, name in self._devices:
-            self.device_combo.addItem(f"[{idx}] {name}", idx)
-        if not self._devices:
-            self.device_combo.addItem("No WASAPI loopback devices found", None)
-
-    # ==================================================================
-    # RAM monitor
-    # ==================================================================
-
-    def _update_ram_label(self):
-        try:
-            mem_mb = self._psutil_process.memory_info().rss / 1024 / 1024
-            self.ram_label.setText(f"RAM: {mem_mb:.0f} MB")
-        except Exception:
-            self.ram_label.setText("RAM: —")
-
-    # ==================================================================
-    # Toggles
-    # ==================================================================
-
-    def _on_model_select(self, model: str):
-        self.model_info_label.setText(MODEL_INFO.get(model, ""))
-
-    def _on_translate_toggle(self, enabled: bool):
-        if enabled:
-            self.dual_sub_check.setChecked(False)  # mutually exclusive with dual subtitle
-            self.overlay.set_translation_visible(False)
-        self.controller.set_translate(enabled)
-
-    def _on_dual_subtitle_toggle(self, enabled: bool):
-        if enabled:
-            self.translate_check.setChecked(False)  # mutually exclusive with Whisper translate
+    def set_dual_subtitles(self, enabled):
         self.controller.set_dual_subtitle(enabled)
         self.overlay.set_translation_visible(enabled)
+        if not enabled:
+            self.overlay.push_translation("")
 
-    # ==================================================================
-    # Model load / unload
-    # ==================================================================
-
-    def _load_model(self):
-        if self.model_loaded:
-            self.status_label.setText("Model already loaded ✓")
+    def start_from_frontend(self):
+        if self.is_running:
             return
-
-        device_id = self.device_combo.currentData()
-        if device_id is None:
-            self.status_label.setText("Select a valid audio device first")
-            return
-
-        config = TranscriptionConfig(
-            model_size=self.model_combo.currentText(),
-            device_id=device_id,
-            use_gpu=self.gpu_check.isChecked(),
-            language=self._get_transcription_lang(),
-        )
-
-        self.status_label.setText("Loading model…")
-        self.repaint()
-
-        try:
-            self.controller.load_transcription(config)
-            self.model_loaded = True
-            self.status_label.setText("Model loaded ✓  Ready")
-            self.start_btn.setEnabled(True)
-            self.unload_btn.setEnabled(True)
-        except Exception as e:
-            logger.exception("Failed to load transcription model")
-            self.status_label.setText(f"Error loading model: {e}")
-            self.model_loaded = False
-
-    def _unload_model(self):
-        if not self.model_loaded or self.is_running:
-            self.status_label.setText("Stop transcription first")
-            return
-
-        self.controller.unload_transcription()
-        self.model_loaded = False
-        self.start_btn.setEnabled(False)
-        self.unload_btn.setEnabled(False)
-        self.status_label.setText("Model unloaded — VRAM freed")
-        gc.collect()
-
-    # ==================================================================
-    # Start / stop
-    # ==================================================================
-
-    def _start(self):
-        if not self.model_loaded or not self.controller.is_transcription_loaded or self.is_running:
+        if not self.model_loaded:
+            self._load_default_model()
+        if not self.model_loaded:
             return
 
         self.is_running = True
-        self.start_btn.setEnabled(False)
-        self.stop_btn.setEnabled(True)
-        self.unload_btn.setEnabled(False)
-        self.status_label.setText("Recording…")
+        self.status_label_text = "Listening"
+        self.bridge.status_changed.emit("Listening")
+        self.bridge.snapshot_changed.emit(json.dumps(self.snapshot()))
         self.overlay.show()
         self._caption_timer.start(CAPTION_TICK_MS)
-
         self.controller.start_live_background(
             on_words_callback=self._on_words,
             on_partial_callback=self._on_partial,
         )
 
-    def _stop(self):
+    def stop_from_frontend(self):
         if not self.is_running:
             return
-        self.status_label.setText("Stopping…")
-        if self.controller.is_transcription_loaded:
-            self.controller.stop_live_background(save_wav=self.save_wav_check.isChecked())
+        self.bridge.status_changed.emit("Stopping")
+        self.controller.stop_live_background(save_wav=self._save_wav)
         self.is_running = False
         self._caption_timer.stop()
-        self.start_btn.setEnabled(True)
-        self.stop_btn.setEnabled(False)
-        self.unload_btn.setEnabled(True)
-        self.status_label.setText("Idle")
         self.overlay.hide()
+        self.bridge.status_changed.emit("Ready")
+        self.bridge.snapshot_changed.emit(json.dumps(self.snapshot()))
 
-    # ==================================================================
-    # Word callback (background thread) → main-thread slot
-    # ==================================================================
-
-    def _on_words(self, words):
-        """Called on the transcription background thread — never touch widgets here."""
-        self._words_ready.emit(words)
-
-    def _on_partial(self, words):
-        """Transcription thread: live text for the open segment ([] = superseded)."""
-        self._partial_ready.emit(words)
-
-    def _on_partial_main_thread(self, words):
-        try:
-            self._set_partial_words(words)
-        except Exception:
-            logger.exception("Failed to show partial words")
-
-    def _set_partial_words(self, words):
-        self._transcript_partial = " ".join(w.text for w in words if w.text.strip())
-        self._refresh_transcript()
-        self._captions.set_partial(words)
-        self._refresh_overlay()
-
-    def _refresh_overlay(self):
-        """Show the current caption; skips the rebuild when nothing changed (keeps hover cards stable)."""
-        shown = self._captions.visible()
-        texts = [w.text for w in shown]
-        if texts != self._shown_texts:
-            self._shown_texts = texts
-            self.overlay.push_words(list(shown))
-        if not shown or not self._captions.shows_committed_caption:
-            self.overlay.push_translation("")
-
-    def _on_words_main_thread(self, words):
-        try:
-            self._process_new_words(words)
-        except Exception:
-            logger.exception("Failed to process new transcribed words")
-
-    def _process_new_words(self, words):
-        new_words = [w for w in words if w.text.strip()]
-        if not new_words:
-            return
-
-        self._transcript_committed += " " + " ".join(w.text for w in new_words)
-        self._transcript_partial = ""
-        self._refresh_transcript()
-        restarted = self._captions.add_final(new_words)
-        self._refresh_overlay()
-
-        if restarted:
-            self.overlay.push_translation("")
-        if self.controller.is_dual_subtitle_enabled:
-            caption = self._captions.committed_text()
-            self.overlay.push_translation("Translating…")
-            self.controller.translate_subtitle(
-                caption, self._get_transcription_lang(),
-                callback=lambda translated: self._show_translation(caption, translated),
-            )
-
-    def _show_translation(self, caption: str, translated: str):
-        """BG thread: drop translations that arrive after the caption moved on."""
-        if (caption == self._captions.committed_text()
-                and self._captions.shows_committed_caption):
-            self.overlay.push_translation(translated)
-
-    def _refresh_transcript(self):
-        text = (self._transcript_committed + " " + self._transcript_partial).strip()
-        self.transcript.setPlainText(text[-MAX_TRANSCRIPT_CHARS:])
-        cursor = self.transcript.textCursor()
-        cursor.movePosition(cursor.MoveOperation.End)
-        self.transcript.setTextCursor(cursor)
-        self.transcript.ensureCursorVisible()
-
-    # ==================================================================
-    # Misc
-    # ==================================================================
-
-    def _clear(self):
-        self.transcript.clear()
+    def clear_from_frontend(self):
         self._transcript_committed = ""
         self._transcript_partial = ""
         self._captions.clear()
         self._shown_texts = []
         self.overlay.clear()
+        self.bridge.transcript_changed.emit("")
+        self.bridge.captions_changed.emit("")
+
+    def unload_from_frontend(self):
+        if self.is_running:
+            self.bridge.status_changed.emit("Stop listening before unloading")
+            return
+        self.controller.unload_transcription()
+        self.model_loaded = False
+        gc.collect()
+        self.bridge.status_changed.emit("Idle")
+        self.bridge.snapshot_changed.emit(json.dumps(self.snapshot()))
+
+    def load_from_frontend(self):
+        if self.is_running:
+            self.bridge.status_changed.emit("Stop listening before loading")
+            return
+        self._load_default_model()
+
+    def _load_default_model(self):
+        devices = AudioDeviceService.list_loopback_devices()
+        if not devices:
+            self.bridge.status_changed.emit("No loopback audio device found")
+            return
+
+        device_id = self._device_id
+        if device_id is None:
+            device_id = devices[0][0]
+        config = TranscriptionConfig(
+            model_size=self._model,
+            device_id=device_id,
+            use_gpu=self._use_gpu,
+            language=self._language,
+        )
+        self.bridge.status_changed.emit("Loading model")
+        try:
+            self.controller.load_transcription(config)
+            self.model_loaded = True
+            self.bridge.status_changed.emit("Ready")
+            self.bridge.snapshot_changed.emit(json.dumps(self.snapshot()))
+        except Exception:
+            logger.exception("Failed to load transcription model")
+            self.bridge.status_changed.emit("Model could not be loaded")
+
+    def _on_words(self, words):
+        self._words_ready.emit(words)
+
+    def _on_partial(self, words):
+        self._partial_ready.emit(words)
+
+    def _on_partial_main_thread(self, words):
+        try:
+            partial = " ".join(word.text for word in words if word.text.strip())
+            self._transcript_partial = partial
+            self._refresh_transcript()
+            self._captions.set_partial(words)
+            self._refresh_overlay()
+        except Exception:
+            logger.exception("Failed to show partial words")
+
+    def _refresh_overlay(self):
+        shown = self._captions.visible()
+        texts = [word.text for word in shown]
+        if texts != self._shown_texts:
+            self._shown_texts = texts
+            self.overlay.push_words(list(shown))
+            self.bridge.captions_changed.emit(" ".join(texts))
+        if not shown or not self._captions.shows_committed_caption:
+            self.overlay.push_translation("")
+
+    def _on_words_main_thread(self, words):
+        try:
+            new_words = [word for word in words if word.text.strip()]
+            if not new_words:
+                return
+            self._transcript_committed += " " + " ".join(word.text for word in new_words)
+            self._transcript_partial = ""
+            self._refresh_transcript()
+            restarted = self._captions.add_final(new_words)
+            self._refresh_overlay()
+            if restarted:
+                self.overlay.push_translation("")
+            if self.controller.is_dual_subtitle_enabled:
+                caption = self._captions.committed_text()
+                self.overlay.push_translation("Translating...")
+                self.controller.translate_subtitle(
+                    caption,
+                    self._get_transcription_lang(),
+                    callback=lambda translated: self._show_translation(caption, translated),
+                )
+        except Exception:
+            logger.exception("Failed to process transcribed words")
+
+    def _show_translation(self, caption, translated):
+        if (
+            caption == self._captions.committed_text()
+            and self._captions.shows_committed_caption
+        ):
+            self.overlay.push_translation(translated)
+            self.bridge.translation_changed.emit(translated)
+
+    def _refresh_transcript(self):
+        text = (self._transcript_committed + " " + self._transcript_partial).strip()
+        text = text[-MAX_TRANSCRIPT_CHARS:]
+        self.bridge.transcript_changed.emit(text)
 
     def closeEvent(self, event):
-        self._stop()
-        super().closeEvent(event)
+        try:
+            self._stop_controller()
+        finally:
+            super().closeEvent(event)
+
+    def _stop_controller(self):
+        if self.is_running:
+            self.is_running = False
+            self._caption_timer.stop()
+            self.controller.stop_live_background(save_wav=False)
+

@@ -27,33 +27,33 @@ def _detect_windows_dark_mode() -> bool:
 
 
 _DARK_PALETTE = {
-    "WINDOW_BG": "#3a3a3c",
-    "CARD_BG": "#454548",
-    "SURFACE": "#454548",
-    "SURFACE_HOVER": "#515154",
-    "BORDER": "#5a5a5e",
-    "FG": "#f2f2f2",
-    "MUTED_FG": "#b8b8bc",
-    "BG": "#2e2e30",            # subtitle overlay bar (rendered translucent via Theme.rgba)
+    "WINDOW_BG": "#17191d",
+    "CARD_BG": "#202329",
+    "SURFACE": "#25282f",
+    "SURFACE_HOVER": "#30343d",
+    "BORDER": "#343840",
+    "FG": "#f4f6f8",
+    "MUTED_FG": "#a9afb8",
+    "BG": "#17191d",            # subtitle overlay bar (rendered translucent via Theme.rgba)
 }
 
 _LIGHT_PALETTE = {
-    "WINDOW_BG": "#f3f3f3",
+    "WINDOW_BG": "#f4f5f7",
     "CARD_BG": "#ffffff",
     "SURFACE": "#ffffff",
-    "SURFACE_HOVER": "#eaf3ff",
-    "BORDER": "#e1e1e1",
-    "FG": "#1b1b1b",
-    "MUTED_FG": "#6b6b6b",
+    "SURFACE_HOVER": "#edf4ff",
+    "BORDER": "#dde1e7",
+    "FG": "#202124",
+    "MUTED_FG": "#69707a",
     "BG": "#ffffff",
 }
 
 # Shared across both modes — a single vibrant-blue brand identity.
 _SHARED = {
-    "ACCENT": "#2f8ef4",
-    "ACCENT_HOVER": "#57a5f7",
-    "GREEN": "#3fb950",
-    "GREEN_BG": "#12321a",
+    "ACCENT": "#4c92ff",
+    "ACCENT_HOVER": "#73aaff",
+    "GREEN": "#65d6bd",
+    "GREEN_BG": "#17352f",
     "RED": "#e5484d",
     "RED_BG": "#3a1618",
     "FONT_FAMILY": "Segoe UI Variable, Segoe UI",
@@ -152,8 +152,13 @@ class Theme:
         QDialog {{
             background: {cls.WINDOW_BG};
         }}
+        QFrame[surface="card"] {{
+            background: {cls.CARD_BG};
+            border: 1px solid {cls.BORDER};
+            border-radius: 12px;
+        }}
         QLabel[role="heading"] {{
-            font-size: 15px;
+            font-size: 14px;
             font-weight: 600;
             color: {cls.FG};
         }}
@@ -168,8 +173,8 @@ class Theme:
         QPushButton {{
             background: {cls.SURFACE};
             border: 1px solid {cls.BORDER};
-            border-radius: 6px;
-            padding: 8px 18px;
+            border-radius: 8px;
+            padding: 9px 16px;
             color: {cls.FG};
         }}
         QPushButton:hover:!disabled {{
@@ -241,6 +246,24 @@ class Theme:
         QCheckBox::indicator:checked {{
             background: {cls.ACCENT};
             border-color: {cls.ACCENT};
+        }}
+        QTabWidget::pane {{
+            border: none;
+        }}
+        QTabBar::tab {{
+            background: transparent;
+            color: {cls.MUTED_FG};
+            border: none;
+            border-bottom: 2px solid transparent;
+            padding: 8px 14px;
+            margin-right: 2px;
+        }}
+        QTabBar::tab:selected {{
+            color: {cls.FG};
+            border-bottom: 2px solid {cls.ACCENT};
+        }}
+        QTabBar::tab:hover {{
+            color: {cls.FG};
         }}
         QScrollBar:vertical {{
             background: transparent;
