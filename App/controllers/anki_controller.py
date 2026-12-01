@@ -44,7 +44,113 @@ class AnkiController:
                 on_ready({"success": False, "error": str(e)})
         threading.Thread(target=bg, daemon=True).start()
 
-    # ── note CRUD ────────────────────────────────────────────────────
+    # ── model inspection & verification ───────────────────────────────
+    def get_model_names(self, on_ready):
+        """Fetch Anki note-type names in a background thread.
+        Calls on_ready(models: list[str]) on the BG thread."""
+        def bg():
+            try:
+                on_ready(self._anki.get_model_names())
+            except Exception:
+                logger.exception("get_model_names failed")
+                on_ready([])
+        threading.Thread(target=bg, daemon=True).start()
+
+    def get_model_field_names(self, model_name: str, on_ready):
+        """Fetch field names for model_name in a background thread.
+        Calls on_ready(fields: list[str]) on the BG thread."""
+        def bg():
+            try:
+                on_ready(self._anki.get_model_field_names(model_name))
+            except Exception:
+                logger.exception("get_model_field_names failed for model=%r", model_name)
+                on_ready([])
+        threading.Thread(target=bg, daemon=True).start()
+
+    def verify_br_model(self, note_type: str, on_ready):
+        """Verify a BR::* note type against Appendix A in a background thread.
+        Calls on_ready(result: dict) on the BG thread."""
+        def bg():
+            try:
+                on_ready(self._anki.verify_br_model(note_type))
+            except Exception as e:
+                logger.exception("verify_br_model failed for note_type=%r", note_type)
+                on_ready({
+                    "ok": False,
+                    "missing_model": False,
+                    "missing_fields": [],
+                    "extra_fields": [],
+                    "error": str(e),
+                })
+        threading.Thread(target=bg, daemon=True).start()
+
+    def verify_br_decks(self, on_ready):
+        """Verify the 10 permanent BR Portuguese::* decks in a background thread."""
+        def bg():
+            try:
+                on_ready(self._anki.verify_br_decks())
+            except Exception as e:
+                logger.exception("verify_br_decks failed")
+                on_ready({"ok": False, "present": [], "missing": [], "error": str(e)})
+        threading.Thread(target=bg, daemon=True).start()
+
+    # ── media & note CRUD ────────────────────────────────────────────
+    def store_media_file(self, filename: str, data: bytes, on_ready):
+        """Upload raw audio bytes to Anki collection.media in a background thread."""
+        def bg():
+            try:
+                on_ready(self._anki.store_media_file(filename, data))
+            except Exception as e:
+                logger.exception("store_media_file failed for filename=%r", filename)
+                on_ready({"success": False, "error": str(e)})
+        threading.Thread(target=bg, daemon=True).start()
+
+    def find_duplicates(self, note_type: str, primary_field: str, value: str, on_ready):
+        """Query AnkiConnect for duplicate notes in a background thread.
+        Calls on_ready(note_ids: list[int]) on the BG thread."""
+        def bg():
+            try:
+                on_ready(self._anki.find_duplicates(note_type, primary_field, value))
+            except Exception:
+                logger.exception(
+                    "find_duplicates failed for note_type=%r field=%r",
+                    note_type,
+                    primary_field,
+                )
+                on_ready([])
+        threading.Thread(target=bg, daemon=True).start()
+
+    def add_br_note(
+        self,
+        deck_name: str,
+        note_type: str,
+        fields: dict[str, str],
+        on_ready,
+        tags: list[str] | None = None,
+        allow_duplicate: bool = False,
+    ):
+        """Validate and add a BR::* note in a background thread.
+        Calls on_ready(result: dict) on the BG thread."""
+        def bg():
+            try:
+                on_ready(
+                    self._anki.add_br_note(
+                        deck_name,
+                        note_type,
+                        fields,
+                        tags=tags,
+                        allow_duplicate=allow_duplicate,
+                    )
+                )
+            except Exception as e:
+                logger.exception(
+                    "add_br_note failed for deck=%r note_type=%r",
+                    deck_name,
+                    note_type,
+                )
+                on_ready({"success": False, "error": str(e)})
+        threading.Thread(target=bg, daemon=True).start()
+
     def save_to_anki(self, word, deck_name, src_lang, on_ready):
         """Build note fields and save to Anki in a background thread.
         Calls on_ready(result: dict) on the BG thread."""
