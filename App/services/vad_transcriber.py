@@ -151,7 +151,7 @@ class VadTranscriber:
 
         return None
 
-    def _transcribe_window(self, grab_sec: float) -> list:
+    def _transcribe_window(self, grab_sec: float, fast: bool = False) -> list:
         """Transcribe the last `grab_sec` of audio; words carry absolute timestamps."""
         abs_now = self.recorder.elapsed_sec
         grab_sec = min(grab_sec, abs_now, self.recorder.MAX_BUFFER_SECONDS)
@@ -171,7 +171,7 @@ class VadTranscriber:
             return []
 
         prompt = self._context_text if self.use_context_prompt else None
-        words = self.whisper.transcribe(audio, self.language, task=self.task, prompt=prompt)
+        words = self.whisper.transcribe(audio, self.language, task=self.task, prompt=prompt, fast=fast)
         shift_timestamps(words, max(0.0, abs_now - grab_sec))
         return words
 
@@ -190,7 +190,7 @@ class VadTranscriber:
         self._last_partial_vad = self._vad_clock
         speech_dur = self._last_speech_vad - self._speech_start_vad
         grab_sec = self.CONTEXT_SEC + speech_dur + 0.2 + self._backlog_sec()
-        words = self._unseen(self._transcribe_window(grab_sec))
+        words = self._unseen(self._transcribe_window(grab_sec, fast=True))
         return self._stabilizer.update(words) if self.stabilize_partials else words
 
     def _do_transcribe(self, forced: bool):

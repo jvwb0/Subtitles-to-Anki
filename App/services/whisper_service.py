@@ -3,10 +3,19 @@ from faster_whisper import WhisperModel
 
 from interfaces.transcription_engine import ITranscriptionEngine
 from models.word import Word
+from utils.app_logger import get_logger
 from utils.text_utils import strip_punct
+
+logger = get_logger(__name__)
 
 
 class WhisperService(ITranscriptionEngine):
+    # Decoding defaults (greedy for disposable live partials, beam search for finals)
+    DEFAULT_BEAM_SIZE = 5
+    DEFAULT_BEST_OF = 2
+    FAST_BEAM_SIZE = 1
+    FAST_BEST_OF = 1
+
     # Whisper's own "this segment is garbage" thresholds
     NO_SPEECH_THRESHOLD = 0.6
     LOW_LOGPROB = -1.0
@@ -16,9 +25,10 @@ class WhisperService(ITranscriptionEngine):
     # Subtitle-credit text Whisper invents on silence/music (from its training data)
     HALLUCINATED_PHRASES = ("amara.org", "legendas pela comunidade", "subtitulos por la comunidad")
 
-    def __init__(self, model_size="tiny", use_gpu=False):
+    def __init__(self, model_size="tiny", use_gpu=False, vad_filter: bool = True):
         self.model_size = model_size
         self.use_gpu = use_gpu
+        self.vad_filter = vad_filter
 
         # Determine device: explicit True/False wins, None means auto-detect
         if use_gpu is None:
@@ -26,18 +36,21 @@ class WhisperService(ITranscriptionEngine):
         device = "cuda" if use_gpu else "cpu"
         compute_type = "float16" if use_gpu else "int8"
 
-        print(f"Loading Whisper {model_size} on {device}...")
+        logger.info("Loading Whisper %s on %s (%s)", model_size, device, compute_type)
         self.model = WhisperModel(model_size, device=device, compute_type=compute_type)
-        print("✓ Model loaded!")
+        logger.info("Whisper %s loaded on %s", model_size, device)
 
-    def transcribe(self, audio, language="en", task="transcribe", prompt=None) -> list[Word]:
+    def transcribe(self, audio, language="en", task="transcribe",
+                   prompt=None, fast: bool = False) -> list[Word]:
+        beam_size = self.FAST_BEAM_SIZE if fast else self.DEFAULT_BEAM_SIZE
+        best_of = self.FAST_BEST_OF if fast else self.DEFAULT_BEST_OF
         segments, _info = self.model.transcribe(
             audio,
             language=language,
             task=task,
-            beam_size=5,
-            best_of=2,
-            vad_filter=True,
+            beam_size=beam_size,
+            best_of=best_of,
+            vad_filter=self.vad_filter,
             word_timestamps=True,
             condition_on_previous_text=False,
             no_speech_threshold=self.NO_SPEECH_THRESHOLD,

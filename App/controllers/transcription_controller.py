@@ -77,6 +77,17 @@ class TranscriptionController:
         if self.vad_transcriber:
             self.vad_transcriber.task = task
 
+    def extract_audio_clip(
+        self,
+        start_sec: float,
+        end_sec: float,
+        pad_sec: float = 0.15,
+    ) -> bytes | None:
+        """Extract an in-memory WAV clip from the active live ring buffer."""
+        if self.live_recorder is None:
+            return None
+        return self.live_recorder.extract_wav_clip(start_sec, end_sec, pad_sec=pad_sec)
+
     # ==================================================================
     # Recorder helpers
     # ==================================================================

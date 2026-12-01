@@ -19,6 +19,9 @@ import onnxruntime as ort
 import requests
 
 from interfaces.voice_activity_detector import IVoiceActivityDetector
+from utils.app_logger import get_logger
+
+logger = get_logger(__name__)
 
 _MODEL_URL = (
     "https://github.com/snakers4/silero-vad/raw/master/"
@@ -44,7 +47,7 @@ class VadService(IVoiceActivityDetector):
     _CONTEXT_SIZE = 64        # required trailing samples carried between calls
 
     def __init__(self):
-        print("  Loading Silero VAD…", end=" ", flush=True)
+        logger.info("Loading Silero VAD (ONNX)")
         try:
             model_path = _ensure_model_downloaded()
             opts = ort.SessionOptions()
@@ -54,7 +57,7 @@ class VadService(IVoiceActivityDetector):
                 str(model_path), sess_options=opts, providers=["CPUExecutionProvider"]
             )
             self.reset()
-            print("✓")
+            logger.info("Silero VAD loaded")
         except Exception as e:
             raise RuntimeError(
                 "Failed to load Silero VAD. Internet is required on first run "

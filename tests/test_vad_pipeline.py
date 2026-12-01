@@ -53,9 +53,11 @@ class FakeWhisper:
 
     def __init__(self):
         self.calls = 0
+        self.fast_flags: list[bool] = []
 
-    def transcribe(self, audio, language="en", task="transcribe", prompt=None):
+    def transcribe(self, audio, language="en", task="transcribe", prompt=None, fast: bool = False):
         self.calls += 1
+        self.fast_flags.append(fast)
         dur = len(audio) / RATE
         n = max(1, int(dur))
         step = dur / n
@@ -89,6 +91,24 @@ class RecorderBufferTests(unittest.TestCase):
         chunks, again = rec.chunks_since(cursor)
         self.assertEqual((chunks, again), ([], cursor))
 
+    def test_48k_stereo_ingest_downsamples_6x_without_sample_drift(self):
+        rec = AudioCaptureLive(rate=48000, channels=2, chunk=1024)
+        self.assertEqual(rec.rate, 16000)
+        self.assertEqual(rec.channels, 1)
+
+        # 300 chunks of 1024 stereo frames at 48 kHz = 307,200 frames = 102,400 mono 16 kHz samples
+        raw_chunk = (np.ones(1024 * 2, dtype=np.int16) * 2000).tobytes()
+        for _ in range(300):
+            rec.append_chunk(raw_chunk)
+
+        total_stored_bytes = sum(len(c) for c in rec.frames)
+        self.assertEqual(total_stored_bytes, 102_400 * 2)  # exact 6x smaller, zero drift
+        self.assertAlmostEqual(rec.elapsed_sec, 300 * 1024 / 48000)
+
+        # Tail slicing returns chunks in chronological order
+        recent = rec.get_recent_chunks(1.0)
+        self.assertEqual(len(recent), int(48000 / 1024))
+
 
 class VadPartialTests(unittest.TestCase):
     def setUp(self):
@@ -116,6 +136,8 @@ class VadPartialTests(unittest.TestCase):
         self.assertGreaterEqual(len(partials), 2, "live partial text expected during speech")
         self.assertEqual(len(finals), 1)
         self.assertEqual(finals[0][1], [], "final event must clear the partial text")
+        self.assertTrue(all(self.whisper.fast_flags[:-1]), "partials must request fast greedy decoding")
+        self.assertFalse(self.whisper.fast_flags[-1], "final segment must use full beam decoding")
 
     def test_no_partial_before_minimum_speech(self):
         results = self.run_script([True] * int(0.3 / FRAME_SEC))
@@ -163,7 +185,7 @@ class VadPartialTests(unittest.TestCase):
 class PunctuatedWhisper:
     """Half-second words from the start of the clip; every third word ends a sentence."""
 
-    def transcribe(self, audio, language="en", task="transcribe", prompt=None):
+    def transcribe(self, audio, language="en", task="transcribe", prompt=None, fast: bool = False):
         dur = len(audio) / RATE
         return [Word(f"w{i}." if i % 3 == 2 else f"w{i}", i * 0.5, i * 0.5 + 0.5)
                 for i in range(int(dur / 0.5))]
