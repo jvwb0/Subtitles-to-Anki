@@ -15,6 +15,12 @@ from html import escape as html_escape
 import inspect
 from pathlib import Path
 import re
+import sys
+
+if sys.platform == "win32":
+    import winsound
+else:
+    winsound = None
 
 from PySide6.QtCore import QLocale, QObject, QTimer, QUrl, Property, Signal, Slot, Qt
 from PySide6.QtQml import QQmlApplicationEngine
@@ -27,10 +33,10 @@ from services.br_spoken_lexicon import (
     rank_senses_for_context,
 )
 from services.definition_service import (
+    BAD_FORM_TAGS,
     LANG_NAMES,
     SKIP_TAGS,
     is_inflection_definition,
-    pick_forms,
     pick_pronunciations,
 )
 from utils.app_logger import get_logger
@@ -38,6 +44,7 @@ from utils.app_logger import get_logger
 logger = get_logger(__name__)
 
 MAX_SENSES = 4
+MAX_EVERYDAY_FORMS = 4
 HIDE_DELAY_MS = 220
 CARD_FADE_MS = 145
 _MEANING_RE = re.compile(r"^Meaning\s*\(([^)]+)\):\s*(.+)$", re.DOTALL)
@@ -54,6 +61,12 @@ _NOISY_SENSE_TAGS = frozenset({
     "ergative",
     "impersonal",
     "auxiliary",
+})
+_OBSCURE_FORM_TAGS = frozenset({
+    "pluperfect",
+    "imperative",
+    "vós",
+    "vos",
 })
 
 
@@ -125,6 +138,92 @@ def _pick_primary_and_extra_prons(prons: list[dict], src_lang: str) -> tuple[str
             seen.add(formatted)
             extras.append(formatted)
     return primary, extras[:4]
+
+
+def _filter_everyday_forms(forms: list[dict], limit: int = MAX_EVERYDAY_FORMS) -> list[dict]:
+    """Filter out obscure verb/pronoun forms and prioritize up to 4 everyday forms."""
+    if not forms:
+        return []
+
+    scored: list[tuple[int, str, dict]] = []
+    for raw in forms:
+        word = (raw.get("word") or "").strip()
+        if not word:
+            continue
+        word_low = word.lower()
+        tags = [str(t).strip() for t in (raw.get("tags") or []) if t]
+        tag_lows = {t.lower() for t in tags}
+
+        if tag_lows & BAD_FORM_TAGS:
+            continue
+        if tag_lows & _OBSCURE_FORM_TAGS:
+            continue
+        if "vós" in word_low:
+            continue
+        if "second-person" in tag_lows and "plural" in tag_lows:
+            continue
+        if "infinitive" in tag_lows and (
+            "second-person" in tag_lows
+            or "plural" in tag_lows
+            or "personal" in tag_lows
+        ):
+            continue
+
+        # Classify into high-value everyday buckets
+        if "gerund" in tag_lows:
+            priority, bucket, label = 4, "gerund", "gerund"
+        elif "participle" in tag_lows or "past participle" in tag_lows:
+            if "feminine" in tag_lows or "plural" in tag_lows:
+                continue
+            priority, bucket, label = 3, "participle", "participle"
+        elif "present" in tag_lows and "first-person" in tag_lows and "singular" in tag_lows and "subjunctive" not in tag_lows:
+            priority, bucket, label = 1, "eu_present", "eu present"
+        elif "preterite" in tag_lows and "singular" in tag_lows:
+            if "first-person" in tag_lows:
+                priority, bucket, label = 2, "preterite", "eu preterite"
+            elif "third-person" in tag_lows:
+                priority, bucket, label = 2, "preterite", "ele preterite"
+            else:
+                priority, bucket, label = 2, "preterite", "preterite"
+        elif "preterite" in tag_lows:
+            priority, bucket, label = 2, "preterite", "preterite"
+        elif "past" in tag_lows and "participle" not in tag_lows:
+            priority, bucket, label = 2, "preterite", "past"
+        elif "plural" in tag_lows and "infinitive" not in tag_lows and "verb" not in tag_lows:
+            priority, bucket, label = 5, "plural", "plural"
+        elif "feminine" in tag_lows:
+            priority, bucket, label = 5, "feminine", "feminine"
+        elif "masculine" in tag_lows:
+            priority, bucket, label = 5, "masculine", "masculine"
+        elif "comparative" in tag_lows:
+            priority, bucket, label = 5, "comparative", "comparative"
+        elif "superlative" in tag_lows:
+            priority, bucket, label = 5, "superlative", "superlative"
+        elif "present" in tag_lows and "third-person" in tag_lows and "singular" in tag_lows and "subjunctive" not in tag_lows:
+            priority, bucket, label = 6, "ele_present", "ele present"
+        elif "imperfect" in tag_lows and "singular" in tag_lows and "subjunctive" not in tag_lows:
+            priority, bucket, label = 7, "imperfect", "imperfect"
+        else:
+            short_tags = [t for t in tags if t.lower() not in ("indicative", "singular")][:2]
+            label = " · ".join(short_tags) if short_tags else "form"
+            priority, bucket = 8, f"other:{label}"
+
+        scored.append((priority, bucket, {"word": word, "tags": tags, "label": label}))
+
+    scored.sort(key=lambda item: item[0])
+    picked: list[dict] = []
+    seen_words: set[str] = set()
+    seen_buckets: set[str] = set()
+    for _prio, bucket, entry in scored:
+        w_key = entry["word"].lower()
+        if w_key in seen_words or bucket in seen_buckets:
+            continue
+        seen_words.add(w_key)
+        seen_buckets.add(bucket)
+        picked.append(entry)
+        if len(picked) >= limit:
+            break
+    return picked
 
 _LOCALE_MAP = {
     "pt": QLocale.Language.Portuguese,
@@ -226,6 +325,7 @@ class SubtitleOverlay(QObject):
     english_toggled = Signal(bool)
     word_looked_up = Signal(dict)
     word_saved = Signal(int)
+    sidebar_sentence_selected = Signal(int)
 
     # Thread-safe internal signals (background threads emit; GUI thread handles)
     _words_signal = Signal(list)
@@ -233,6 +333,7 @@ class SubtitleOverlay(QObject):
     _hover_ready_signal = Signal(object, int)
     _details_ready_signal = Signal(object, int)
     _enrichment_ready_signal = Signal(int, int, dict)
+    _quick_action_ready_signal = Signal(int, int, str, object)
     _anki_ready_signal = Signal(object, int)
 
     # QML property notify signals
@@ -241,7 +342,9 @@ class SubtitleOverlay(QObject):
     cardStateChanged = Signal()
     cardContentChanged = Signal()
     detailsChanged = Signal()
+    quickActionChanged = Signal()
     modalOpenChanged = Signal()
+    sidebarChanged = Signal()
 
     def __init__(self, controller, get_source_lang=None, get_target_lang=None):
         super().__init__()
@@ -262,6 +365,9 @@ class SubtitleOverlay(QObject):
         self._active_word_text = ""
         self._active_sentence_words: list[tuple[int, str]] = []
         self._active_sentence_translation = ""
+        self._active_sentence_start_sec: float | None = None
+        self._active_sentence_end_sec: float | None = None
+        self._bar_hovered = False
         self._card_visible = False
         self._card_pinned = False
         self._card_expanded = False
@@ -275,26 +381,37 @@ class SubtitleOverlay(QObject):
         self._card_loading = False
         self._card_base_form = ""
         self._card_pos = ""
+        self._card_primary_pron = ""
         self._card_definition = ""
         self._card_usage_note = ""
         self._card_error = ""
         self._card_meta_rows: list[dict] = []
+        self._card_sentence_tokens: list[dict] = []
         self._card_quote_html = ""
         self._card_quote_translation = ""
         self._details_loading = False
         self._details_error = ""
         self._card_senses: list[dict] = []
-        self._card_forms: list[str] = []
+        self._card_forms: list[dict] = []
         self._card_extra_prons: list[str] = []
         self._card_collocations: list[str] = []
         self._card_grammar_note = ""
         self._card_learning_example: dict = {}
 
+        # Qwen quick-action deep-dive state
+        self._quick_action_id = ""
+        self._quick_action_loading = False
+        self._quick_action_text = ""
+        self._quick_action_error = ""
+        self._quick_action_seq = 0
+
         self._def_cache: dict[int, dict] = {}
         self._details_cache: dict[int, dict] = {}
+        self._enriching_word_ids: set[int] = set()
         self._saved_words: set[int] = set()
         self._request_seq = 0
         self._tts = None
+        self._last_scene_clip: bytes | None = None
 
         # Timers for smooth hover-bridge & fade-out window hide
         self._hide_timer = QTimer(self)
@@ -313,11 +430,15 @@ class SubtitleOverlay(QObject):
         self._hover_ready_signal.connect(self._apply_hover_definition)
         self._details_ready_signal.connect(self._apply_full_details)
         self._enrichment_ready_signal.connect(self._apply_contextual_enrichment)
+        self._quick_action_ready_signal.connect(self._apply_quick_action_result)
         self._anki_ready_signal.connect(self._open_deck_picker)
 
         # Load QML windows on a dedicated engine
         self._bar_window = None
         self._card_window = None
+        self._sidebar_window = None
+        self._sidebar_visible = False
+        self._sidebar_sentences: list[dict] = []
         qml_dir = Path(__file__).resolve().parent / "qml"
         self._engine = QQmlApplicationEngine(self)
         self._engine.addImportPath(str(qml_dir))
@@ -325,12 +446,14 @@ class SubtitleOverlay(QObject):
 
         self._engine.load(QUrl.fromLocalFile(str(qml_dir / "SubtitleBar.qml")))
         self._engine.load(QUrl.fromLocalFile(str(qml_dir / "WordCardWindow.qml")))
+        self._engine.load(QUrl.fromLocalFile(str(qml_dir / "StudySidebar.qml")))
 
         roots = self._engine.rootObjects()
-        if len(roots) < 2:
+        if len(roots) < 3:
             raise RuntimeError("Failed to load QML overlay windows")
         self._bar_window = roots[0]
         self._card_window = roots[1]
+        self._sidebar_window = roots[2]
 
         self._position_bar()
 
@@ -364,20 +487,81 @@ class SubtitleOverlay(QObject):
 
     def close(self):
         self._close_card_immediate()
+        if self._sidebar_window is not None:
+            self._sidebar_visible = False
+            self._sidebar_window.close()
         if self._bar_window is not None:
             self._bar_window.close()
         if self._card_window is not None:
             self._card_window.close()
         if self._engine is not None:
             self._engine.clearComponentCache()
-            del self._bar_window
-            del self._card_window
             self._bar_window = None
             self._card_window = None
+            self._sidebar_window = None
             engine = self._engine
             self._engine = None
             engine.setParent(None)
             del engine
+
+    def set_sidebar_sentences(self, sentences: list[dict]):
+        self._sidebar_sentences = list(sentences or [])
+        self.sidebarChanged.emit()
+
+    @Property(bool, notify=sidebarChanged)
+    def sidebarVisible(self) -> bool:
+        return self._sidebar_visible
+
+    @Property("QVariantList", notify=sidebarChanged)
+    def sidebarSentences(self) -> list:
+        return self._sidebar_sentences
+
+    @Slot()
+    def openStudySidebar(self):
+        if self._sidebar_window is None:
+            return
+        self._position_sidebar()
+        self._sidebar_visible = True
+        self._sidebar_window.show()
+        self._sidebar_window.raise_()
+        self.sidebarChanged.emit()
+        if self._active_word_id >= 0:
+            self._ensure_details_loaded(self._active_word_id)
+
+    @Slot()
+    def closeStudySidebar(self):
+        if not self._sidebar_visible:
+            return
+        self._sidebar_visible = False
+        self.sidebarChanged.emit()
+        if self._sidebar_window is not None:
+            self._sidebar_window.hide()
+
+    @Slot()
+    def toggleStudySidebar(self):
+        if self._sidebar_visible:
+            self.closeStudySidebar()
+        else:
+            self.openStudySidebar()
+
+    @Slot(int)
+    def selectSidebarSentence(self, sentence_id: int):
+        self.sidebar_sentence_selected.emit(sentence_id)
+
+    def _position_sidebar(self):
+        if self._sidebar_window is None:
+            return
+        screen_obj = QApplication.primaryScreen()
+        if screen_obj is None:
+            return
+        avail = screen_obj.availableGeometry()
+        width = 396
+        height = max(480, avail.height() - 28)
+        x = avail.x() + avail.width() - width - 10
+        y = avail.y() + 14
+        self._sidebar_window.setWidth(width)
+        self._sidebar_window.setHeight(height)
+        self._sidebar_window.setPosition(x, y)
 
     # ==================================================================
     # QML Properties (read-only reactive bindings)
@@ -440,6 +624,10 @@ class SubtitleOverlay(QObject):
         return self._card_pos
 
     @Property(str, notify=cardContentChanged)
+    def cardPrimaryPron(self):
+        return self._card_primary_pron
+
+    @Property(str, notify=cardContentChanged)
     def cardDefinition(self):
         return self._card_definition
 
@@ -450,6 +638,26 @@ class SubtitleOverlay(QObject):
     @Property(str, notify=cardContentChanged)
     def cardError(self):
         return self._card_error
+
+    @Property(bool, notify=cardContentChanged)
+    def cardEnriched(self):
+        def_data = self._def_cache.get(self._active_word_id)
+        return bool(def_data and def_data.get("stage") == "enriched")
+
+    @Property(bool, notify=cardContentChanged)
+    def cardEnriching(self):
+        return (self._active_word_id in self._enriching_word_ids) and not self.cardEnriched
+
+    @Property(bool, notify=cardContentChanged)
+    def hasSceneAudio(self):
+        if getattr(self._controller, "extract_audio_clip", None) is None:
+            return False
+        start_sec, end_sec = self._active_sentence_times()
+        return start_sec is not None and end_sec is not None and end_sec > start_sec
+
+    @Property("QVariantList", notify=cardContentChanged)
+    def cardSentenceTokens(self):
+        return self._card_sentence_tokens
 
     @Property("QVariantList", notify=cardContentChanged)
     def cardMetaRows(self):
@@ -499,9 +707,34 @@ class SubtitleOverlay(QObject):
     def cardLearningExample(self):
         return self._card_learning_example
 
+    @Property(str, notify=quickActionChanged)
+    def quickActionId(self):
+        return self._quick_action_id
+
+    @Property(bool, notify=quickActionChanged)
+    def quickActionLoading(self):
+        return self._quick_action_loading
+
+    @Property(str, notify=quickActionChanged)
+    def quickActionText(self):
+        return self._quick_action_text
+
+    @Property(str, notify=quickActionChanged)
+    def quickActionError(self):
+        return self._quick_action_error
+
     # ==================================================================
     # QML Slots (interaction callbacks from SubtitleBar & WordCardWindow)
     # ==================================================================
+
+    @property
+    def is_interacting(self) -> bool:
+        """True while the user is hovering the bar or reading/pinning a word card."""
+        return bool(self._bar_hovered or self._card_visible or self._card_pinned or self._modal_open)
+
+    @Slot(bool)
+    def onBarHoverChanged(self, hovered: bool):
+        self._bar_hovered = bool(hovered)
 
     @Slot(int, float, float)
     def onWordHover(self, word_id: int, global_x: float, global_top: float):
@@ -540,6 +773,7 @@ class SubtitleOverlay(QObject):
         self._card_expanded = False
         self._active_word_id = -1
         self._active_chunk_word_ids = []
+        self._reset_quick_action()
         self.cardStateChanged.emit()
         self._fade_out_timer.start()
 
@@ -548,9 +782,14 @@ class SubtitleOverlay(QObject):
         if not self._card_visible:
             return
         self._card_pinned = not self._card_pinned
+        self._card_expanded = self._card_pinned
         self.cardStateChanged.emit()
         if self._card_pinned:
             self._card_window.requestActivate()
+            if self._active_word_id >= 0:
+                self._ensure_details_loaded(self._active_word_id)
+        else:
+            self._reset_quick_action()
 
     @Slot()
     def toggleExpanded(self):
@@ -561,16 +800,162 @@ class SubtitleOverlay(QObject):
         self.cardStateChanged.emit()
 
         if self._card_expanded:
-            cached = self._details_cache.get(self._active_word_id)
-            if cached is not None:
-                self._apply_details_to_view(cached)
-            else:
-                self._details_loading = True
-                self._details_error = ""
-                self._card_senses = []
-                self._card_forms = []
-                self.detailsChanged.emit()
-                self._request_details(self._active_word_id)
+            self._ensure_details_loaded(self._active_word_id)
+
+    @Slot(int)
+    def selectSentenceWord(self, word_id: int):
+        """Switch the active word inside the pinned Studio Mode card without moving/closing it."""
+        if word_id < 0 or word_id == self._active_word_id:
+            return
+        word = self._word_lookup.get(word_id)
+        if word is None:
+            return
+
+        self._hide_timer.stop()
+        self._fade_out_timer.stop()
+        self._request_seq += 1
+        self._reset_quick_action()
+
+        self._active_word_id = word_id
+        self._active_word_text = _clean_display_word(word.text)
+        self._active_chunk_word_ids = _compute_chunk_word_ids(
+            self._active_sentence_words, word_id, self._get_src_lang()
+        )
+        self._card_pinned = True
+        self._card_expanded = True
+        self._card_visible = True
+
+        self._details_loading = False
+        self._details_error = ""
+        self._card_senses = []
+        self._card_forms = []
+        self._card_extra_prons = []
+        self._card_collocations = []
+        self._card_grammar_note = ""
+        self._card_learning_example = {}
+        self.detailsChanged.emit()
+
+        self._refresh_card_content()
+        self.cardStateChanged.emit()
+
+        if word_id not in self._def_cache:
+            self._request_definition(word_id)
+        self._ensure_details_loaded(word_id)
+
+    @Slot(int)
+    def selectSense(self, index: int):
+        """Promote an alternate meaning to the hero definition and update _def_cache for Anki."""
+        wid = self._active_word_id
+        if wid < 0 or index < 0 or index >= len(self._card_senses):
+            return
+
+        chosen = self._card_senses[index]
+        chosen_def = (chosen.get("definition") or "").strip()
+        if not chosen_def:
+            return
+
+        prev_def = (self._card_definition or "").strip()
+        def_payload = dict(self._def_cache.get(wid) or {})
+        def_payload["wordId"] = wid
+        def_payload["text"] = self._active_word_text
+        def_payload["definition"] = chosen_def
+        def_payload["error"] = None
+        self._def_cache[wid] = def_payload
+
+        # Swap previous primary into alternate senses so the user can switch back freely
+        det_payload = dict(self._details_cache.get(wid) or {})
+        raw_senses = list(det_payload.get("senses") or [])
+        if index < len(raw_senses):
+            raw_senses.pop(index)
+            if prev_def and prev_def != chosen_def and prev_def != "No definition found.":
+                raw_senses.insert(0, {
+                    "definition": prev_def,
+                    "tags": [],
+                    "examples": [],
+                    "synonyms": [],
+                    "antonyms": [],
+                })
+            det_payload["senses"] = raw_senses
+            self._details_cache[wid] = det_payload
+            self._apply_details_to_view(det_payload)
+        else:
+            updated = list(self._card_senses)
+            updated.pop(index)
+            if prev_def and prev_def != chosen_def and prev_def != "No definition found.":
+                updated.insert(0, {
+                    "definition": prev_def,
+                    "tagsText": "",
+                    "example": "",
+                    "synonyms": "",
+                    "antonyms": "",
+                })
+            self._card_senses = updated
+            self.detailsChanged.emit()
+
+        self._refresh_card_content()
+
+    @Slot(str)
+    def askQuickAction(self, action_id: str):
+        """Run a one-click Qwen deep-dive action for the active word in its sentence."""
+        wid = self._active_word_id
+        action_id = (action_id or "").strip()
+        if wid < 0 or not action_id:
+            return
+
+        ask_fn = getattr(self._controller, "ask_word_quick_action", None)
+        has_ai = bool(getattr(self._controller, "has_contextual_enrichment", False))
+        if not callable(ask_fn) or not has_ai:
+            self._quick_action_id = action_id
+            self._quick_action_loading = False
+            self._quick_action_text = ""
+            self._quick_action_error = "Connect Qwen in Settings for AI deep-dive"
+            self.quickActionChanged.emit()
+            return
+
+        sentence = self._active_sentence_text()
+        self._quick_action_seq += 1
+        qseq = self._quick_action_seq
+        self._quick_action_id = action_id
+        self._quick_action_loading = True
+        self._quick_action_text = ""
+        self._quick_action_error = ""
+        self.quickActionChanged.emit()
+
+        try:
+            ask_fn(
+                action_id,
+                self._active_word_text,
+                sentence,
+                self._get_src_lang(),
+                on_ready=lambda res, w=wid, seq=qseq, aid=action_id: self._quick_action_ready_signal.emit(
+                    w, seq, aid, res
+                ),
+                preceding_context=(),
+            )
+        except Exception:
+            logger.exception("Failed to run quick action %s for word_id=%s", action_id, wid)
+            self._quick_action_loading = False
+            self._quick_action_error = "Connect Qwen in Settings for AI deep-dive"
+            self.quickActionChanged.emit()
+
+    @Slot()
+    def playSceneClip(self):
+        """Extract a +-150ms WAV clip of the active sentence and play it asynchronously."""
+        extract_fn = getattr(self._controller, "extract_audio_clip", None)
+        if not callable(extract_fn) or winsound is None:
+            return
+        start_sec, end_sec = self._active_sentence_times()
+        if start_sec is None or end_sec is None or end_sec <= start_sec:
+            return
+        try:
+            clip = extract_fn(start_sec, end_sec, pad_sec=0.15)
+            if not clip:
+                return
+            # Hold a reference so GC cannot free the memory while SND_ASYNC plays
+            self._last_scene_clip = clip
+            winsound.PlaySound(clip, winsound.SND_MEMORY | winsound.SND_ASYNC)
+        except Exception:
+            logger.warning("Failed to play scene audio clip", exc_info=True)
 
     @Slot(float)
     def syncCardHeight(self, height: float):
@@ -660,6 +1045,7 @@ class SubtitleOverlay(QObject):
         switching = self._active_word_id != word_id
         if switching:
             self._request_seq += 1
+            self._reset_quick_action()
             self._card_expanded = False
             self._details_loading = False
             self._details_error = ""
@@ -674,6 +1060,9 @@ class SubtitleOverlay(QObject):
         self._active_word_id = word_id
         self._active_word_text = _clean_display_word(word.text)
         self._active_sentence_words = [(w.id, w.text) for w in self._words]
+        self._active_sentence_start_sec, self._active_sentence_end_sec = self._extract_sentence_bounds(
+            self._words, word
+        )
         self._active_chunk_word_ids = _compute_chunk_word_ids(
             self._active_sentence_words, word_id, self._get_src_lang()
         )
@@ -683,6 +1072,7 @@ class SubtitleOverlay(QObject):
         self._anchor_x = global_x
         self._anchor_top = global_top
         self._card_pinned = pin
+        self._card_expanded = pin
         self._card_visible = True
 
         self._refresh_card_content()
@@ -695,6 +1085,54 @@ class SubtitleOverlay(QObject):
 
         if word_id not in self._def_cache:
             self._request_definition(word_id)
+        if pin:
+            self._ensure_details_loaded(word_id)
+
+    def _reset_quick_action(self):
+        if (
+            self._quick_action_id
+            or self._quick_action_loading
+            or self._quick_action_text
+            or self._quick_action_error
+        ):
+            self._quick_action_id = ""
+            self._quick_action_loading = False
+            self._quick_action_text = ""
+            self._quick_action_error = ""
+            self.quickActionChanged.emit()
+
+    def _ensure_details_loaded(self, word_id: int):
+        cached = self._details_cache.get(word_id)
+        if cached is not None:
+            self._apply_details_to_view(cached)
+            return
+        self._details_loading = True
+        self._details_error = ""
+        self._card_senses = []
+        self._card_forms = []
+        self.detailsChanged.emit()
+        self._request_details(word_id)
+
+    @staticmethod
+    def _extract_sentence_bounds(words: list, fallback_word=None) -> tuple[float | None, float | None]:
+        starts = [getattr(w, "startTime", None) for w in (words or []) if getattr(w, "startTime", None) is not None]
+        ends = [getattr(w, "endTime", None) for w in (words or []) if getattr(w, "endTime", None) is not None]
+        if starts and ends:
+            return float(min(starts)), float(max(ends))
+        if fallback_word is not None:
+            s = getattr(fallback_word, "startTime", None)
+            e = getattr(fallback_word, "endTime", None)
+            if s is not None and e is not None:
+                return float(s), float(e)
+        return None, None
+
+    def _active_sentence_times(self) -> tuple[float | None, float | None]:
+        s = getattr(self, "_active_sentence_start_sec", None)
+        e = getattr(self, "_active_sentence_end_sec", None)
+        if s is not None and e is not None and e > s:
+            return s, e
+        word = self._word_lookup.get(self._active_word_id)
+        return self._extract_sentence_bounds(getattr(self, "_words", None) or [], word)
 
     def _on_hide_timeout(self):
         if not self._card_pinned:
@@ -712,6 +1150,7 @@ class SubtitleOverlay(QObject):
         self._card_expanded = False
         self._active_word_id = -1
         self._active_chunk_word_ids = []
+        self._reset_quick_action()
         if self._card_window is not None:
             self._card_window.hide()
         self.cardStateChanged.emit()
@@ -827,6 +1266,9 @@ class SubtitleOverlay(QObject):
         req_id = self._request_seq
         clean_word = _clean_display_word(word.text)
         attested = [def_payload["definition"]] if def_payload.get("definition") else []
+        self._enriching_word_ids.add(word_id)
+        if self._active_word_id == word_id:
+            self.cardContentChanged.emit()
         try:
             self._controller.enrich_word_in_context(
                 clicked_form=clean_word,
@@ -839,11 +1281,15 @@ class SubtitleOverlay(QObject):
                 ),
             )
         except Exception:
+            self._enriching_word_ids.discard(word_id)
+            if self._active_word_id == word_id:
+                self.cardContentChanged.emit()
             logger.exception("Failed to start Stage 3b enrichment for word_id=%s", word_id)
 
     def _apply_contextual_enrichment(self, word_id: int, request_id: int, enriched: dict):
         """Merge async Stage 3b contextual resolution only if still current."""
         try:
+            self._enriching_word_ids.discard(word_id)
             if request_id != self._request_seq and word_id != self._active_word_id:
                 return
             payload = dict(self._def_cache.get(word_id) or {})
@@ -875,20 +1321,68 @@ class SubtitleOverlay(QObject):
         except Exception:
             logger.exception("Failed to apply Stage 3b enrichment for word_id=%s", word_id)
 
+    def _apply_quick_action_result(self, word_id: int, qseq: int, action_id: str, result):
+        """Apply async Qwen deep-dive result if it still matches the active request."""
+        try:
+            if qseq != self._quick_action_seq or word_id != self._active_word_id:
+                return
+            self._quick_action_loading = False
+            self._quick_action_id = action_id
+
+            text = ""
+            err = ""
+            if isinstance(result, dict):
+                err = str(result.get("error") or "").strip()
+                text = str(
+                    result.get("answer")
+                    or result.get("text")
+                    or result.get("content")
+                    or result.get("explanation")
+                    or ""
+                ).strip()
+                if not text and result.get("pt") and result.get("en"):
+                    text = f"{result['pt']}\n{result['en']}"
+            elif isinstance(result, str):
+                text = result.strip()
+
+            if err:
+                self._quick_action_text = ""
+                self._quick_action_error = err
+            elif text:
+                self._quick_action_text = text
+                self._quick_action_error = ""
+            else:
+                self._quick_action_text = ""
+                self._quick_action_error = "Connect Qwen in Settings for AI deep-dive"
+            self.quickActionChanged.emit()
+        except Exception:
+            logger.exception("Failed to apply quick action result for word_id=%s", word_id)
+
     def _apply_full_details(self, word, word_id: int):
         try:
             src_lang = self._get_src_lang()
+            existing = self._def_cache.get(word_id) or {}
             def_payload = self._build_definition_payload(word, word_id, src_lang)
             det_payload = self._build_details_payload(word, word_id, src_lang)
             top_ranked = det_payload.get("topRankedDefinition")
             if top_ranked:
                 def_payload["definition"] = top_ranked
                 def_payload["error"] = None
+            if existing.get("stage") == "enriched":
+                # Preserve AI-refined definition/usage/example if Stage 3b already completed
+                def_payload["stage"] = "enriched"
+                if existing.get("definition"):
+                    def_payload["definition"] = existing["definition"]
+                if existing.get("usageNote"):
+                    def_payload["usageNote"] = existing["usageNote"]
+                if existing.get("learningExample"):
+                    def_payload["learningExample"] = existing["learningExample"]
+                    det_payload["learningExample"] = existing["learningExample"]
             self._def_cache[word_id] = def_payload
             self._details_cache[word_id] = det_payload
             if self._active_word_id == word_id:
                 self._refresh_card_content()
-                if self._card_expanded:
+                if self._card_expanded or self._card_pinned:
                     self._apply_details_to_view(det_payload)
         except Exception:
             logger.exception("Failed to apply full details for word_id=%s", word_id)
@@ -962,9 +1456,17 @@ class SubtitleOverlay(QObject):
         wid = self._active_word_id
         def_data = self._def_cache.get(wid)
         det_data = self._details_cache.get(wid)
+        src_lang = self._get_src_lang()
 
         self._card_base_form = (det_data and det_data.get("baseForm")) or (def_data and def_data.get("baseForm")) or ""
         self._card_pos = (det_data and det_data.get("pos")) or (def_data and def_data.get("pos")) or ""
+
+        primary_ipa = ""
+        if det_data and det_data.get("pronunciations"):
+            primary_ipa, _ = _pick_primary_and_extra_prons(det_data["pronunciations"], src_lang)
+        elif def_data and def_data.get("primaryPron"):
+            primary_ipa = def_data["primaryPron"]
+        self._card_primary_pron = primary_ipa
 
         if def_data is None:
             self._card_loading = True
@@ -983,7 +1485,6 @@ class SubtitleOverlay(QObject):
             self._card_error = ""
 
         # Compact learner metadata — omit Language & duplicate POS; only show high-signal fields
-        src_lang = self._get_src_lang()
         pairs: list[tuple[str, str]] = []
         if self._card_base_form and self._card_base_form.lower() != self._active_word_text.lower():
             pairs.append(("Lemma:", self._card_base_form))
@@ -995,18 +1496,25 @@ class SubtitleOverlay(QObject):
             pairs.append(("Register:", def_data["register"]))
         if def_data and def_data.get("region"):
             pairs.append(("Region:", def_data["region"]))
-        if det_data and det_data.get("pronunciations"):
-            primary_ipa, _ = _pick_primary_and_extra_prons(det_data["pronunciations"], src_lang)
-            if primary_ipa:
-                pairs.append(("Pronunciation:", primary_ipa))
 
         self._card_meta_rows = []
         for k, v in pairs:
             self._card_meta_rows.append({"text": k, "isKey": True})
             self._card_meta_rows.append({"text": v, "isKey": False})
 
-        # Quote box
+        # Interactive sentence tokens + HTML quote fallback
+        chunk_set = set(self._active_chunk_word_ids)
         if self._active_sentence_words:
+            self._card_sentence_tokens = [
+                {
+                    "id": w_id,
+                    "text": txt,
+                    "isCurrent": w_id == wid,
+                    "isChunk": (w_id in chunk_set) and (w_id != wid),
+                }
+                for w_id, txt in self._active_sentence_words
+                if txt
+            ]
             parts = [
                 f"<b>{html_escape(txt)}</b>" if w_id == wid else html_escape(txt)
                 for w_id, txt in self._active_sentence_words
@@ -1014,6 +1522,7 @@ class SubtitleOverlay(QObject):
             self._card_quote_html = " ".join(parts)
             self._card_quote_translation = self._active_sentence_translation
         else:
+            self._card_sentence_tokens = []
             self._card_quote_html = ""
             self._card_quote_translation = ""
 
@@ -1033,8 +1542,12 @@ class SubtitleOverlay(QObject):
             for s in det_data.get("senses", [])
         ]
         self._card_forms = [
-            f"{f['word']} · {', '.join(f['tags'])}" if f.get("tags") else f["word"]
-            for f in det_data.get("forms", [])
+            {
+                "word": f["word"],
+                "label": f.get("label") or (", ".join(f.get("tags") or []) if f.get("tags") else ""),
+            }
+            for f in det_data.get("forms", [])[:MAX_EVERYDAY_FORMS]
+            if f.get("word")
         ]
         _, extra_prons = _pick_primary_and_extra_prons(
             det_data.get("pronunciations", []),
@@ -1052,11 +1565,14 @@ class SubtitleOverlay(QObject):
         keep_ids = {w.id for w in self._words}
         if self._active_word_id >= 0:
             keep_ids.add(self._active_word_id)
+        for w_id, _ in self._active_sentence_words:
+            keep_ids.add(w_id)
         for wid in list(self._word_lookup.keys()):
             if wid not in keep_ids and len(self._word_lookup) > self.MAX_CACHED_WORDS:
                 del self._word_lookup[wid]
                 self._def_cache.pop(wid, None)
                 self._details_cache.pop(wid, None)
+                self._enriching_word_ids.discard(wid)
 
     def _build_definition_payload(self, word, word_id: int, src_lang: str) -> dict:
         clean_word = _clean_display_word(word.text)
@@ -1153,11 +1669,21 @@ class SubtitleOverlay(QObject):
                 "error": result["error"],
             }
 
+        primary_pron = ""
+        if word.details and word.details.get("pronunciations"):
+            prons = [
+                {"text": p.get("text", ""), "tags": p.get("tags", [])}
+                for p in pick_pronunciations(word.details.get("pronunciations", []), src_lang)
+                if p.get("text")
+            ]
+            primary_pron, _ = _pick_primary_and_extra_prons(prons, src_lang)
+
         payload = {
             "wordId": word_id,
             "text": clean_word,
             "baseForm": base_form,
             "pos": pos,
+            "primaryPron": primary_pron,
             "definition": meaning or "No definition found.",
             "usageNote": usage_note,
             "spokenForm": spoken_form,
@@ -1251,11 +1777,10 @@ class SubtitleOverlay(QObject):
                 }
             )
 
-        forms_out = [
-            {"word": f.get("word", ""), "tags": f.get("tags", [])}
-            for f in pick_forms(details.get("forms", []))
-            if f.get("word")
-        ]
+        forms_out = _filter_everyday_forms(
+            details.get("forms", []),
+            limit=MAX_EVERYDAY_FORMS,
+        )
 
         collocations: list[str] = []
         grammar_note = ""

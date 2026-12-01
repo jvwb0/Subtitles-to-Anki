@@ -486,14 +486,15 @@ Window {
 
                 ColumnLayout {
                     anchors.fill: parent
-                    spacing: 12
+                    spacing: 14
 
                     RowLayout {
                         Layout.fillWidth: true
+                        spacing: 12
 
                         ColumnLayout {
                             Layout.fillWidth: true
-                            spacing: 3
+                            spacing: 2
                             Text {
                                 text: "THIS SESSION"
                                 color: Theme.muted
@@ -508,63 +509,86 @@ Window {
                                 font.family: Theme.fontFamily
                                 font.pixelSize: 22
                                 font.weight: Font.Bold
+                                elide: Text.ElideRight
+                                Layout.fillWidth: true
                             }
                         }
 
                         ActionButton {
+                            Layout.alignment: Qt.AlignVCenter
+                            text: "Study sidebar"
+                            onClicked: appBridge.toggleStudySidebar()
+                        }
+
+                        ActionButton {
+                            Layout.alignment: Qt.AlignVCenter
                             text: "Clear view"
                             onClicked: appBridge.clear()
                         }
                     }
 
-                    // Compact 2-pill tab switcher (Dialogue | Lookups)
+                    // Fluid segmented pill switcher (Dialogue | Lookups)
                     RowLayout {
                         Layout.fillWidth: true
                         spacing: 8
 
                         Rectangle {
-                            height: 30
-                            implicitWidth: dlgLbl.implicitWidth + 24
-                            radius: 15
-                            color: sessionView.studyTab === "dialogue" ? Theme.accentFill : Theme.panel
+                            id: tabDialogueBtn
+                            height: 32
+                            implicitWidth: dlgLbl.implicitWidth + 26
+                            radius: 16
+                            color: sessionView.studyTab === "dialogue"
+                                ? Theme.accentFill
+                                : (dlgArea.containsMouse ? Theme.panelHover : Theme.panel)
                             border.width: 1
                             border.color: sessionView.studyTab === "dialogue" ? Theme.accent : Theme.line
+                            Behavior on color { ColorAnimation { duration: Theme.animFast } }
+                            Behavior on border.color { ColorAnimation { duration: Theme.animFast } }
 
                             Text {
                                 id: dlgLbl
                                 anchors.centerIn: parent
-                                text: "Dialogue (" + appBridge.sessionSentences.length + ")"
+                                text: "Dialogue  " + appBridge.sessionSentences.length
                                 color: sessionView.studyTab === "dialogue" ? Theme.accent : Theme.textSoft
                                 font.family: Theme.fontFamily
                                 font.pixelSize: 12
                                 font.weight: Font.DemiBold
                             }
                             MouseArea {
+                                id: dlgArea
                                 anchors.fill: parent
+                                hoverEnabled: true
                                 cursorShape: Qt.PointingHandCursor
                                 onClicked: sessionView.studyTab = "dialogue"
                             }
                         }
 
                         Rectangle {
-                            height: 30
-                            implicitWidth: lkpLbl.implicitWidth + 24
-                            radius: 15
-                            color: sessionView.studyTab === "lookups" ? Theme.accentFill : Theme.panel
+                            id: tabLookupsBtn
+                            height: 32
+                            implicitWidth: lkpLbl.implicitWidth + 26
+                            radius: 16
+                            color: sessionView.studyTab === "lookups"
+                                ? Theme.accentFill
+                                : (lkpArea.containsMouse ? Theme.panelHover : Theme.panel)
                             border.width: 1
                             border.color: sessionView.studyTab === "lookups" ? Theme.accent : Theme.line
+                            Behavior on color { ColorAnimation { duration: Theme.animFast } }
+                            Behavior on border.color { ColorAnimation { duration: Theme.animFast } }
 
                             Text {
                                 id: lkpLbl
                                 anchors.centerIn: parent
-                                text: "Lookups (" + appBridge.lookupHistory.length + ")"
+                                text: "Lookups  " + appBridge.lookupHistory.length
                                 color: sessionView.studyTab === "lookups" ? Theme.accent : Theme.textSoft
                                 font.family: Theme.fontFamily
                                 font.pixelSize: 12
                                 font.weight: Font.DemiBold
                             }
                             MouseArea {
+                                id: lkpArea
                                 anchors.fill: parent
+                                hoverEnabled: true
                                 cursorShape: Qt.PointingHandCursor
                                 onClicked: sessionView.studyTab = "lookups"
                             }
@@ -573,7 +597,7 @@ Window {
                         Item { Layout.fillWidth: true }
                     }
 
-                    // Dialogue cards (virtualized ListView)
+                    // Dialogue cards (dark glass, interactive: click any line to inspect on overlay)
                     Rectangle {
                         visible: sessionView.studyTab === "dialogue"
                         Layout.fillWidth: true
@@ -588,48 +612,92 @@ Window {
                             anchors.centerIn: parent
                             text: appBridge.transcriptText !== ""
                                 ? appBridge.transcriptText
-                                : "Nothing captured yet."
+                                : "Start listening to capture dialogue lines.\nClick any line here later to inspect its words on the overlay."
                             color: Theme.dim
                             font.family: Theme.fontFamily
-                            font.pixelSize: 14
-                            width: parent.width - 28
+                            font.pixelSize: 13
+                            width: parent.width - 36
                             wrapMode: Text.Wrap
                             horizontalAlignment: Text.AlignHCenter
+                            lineHeight: 1.4
                         }
 
                         ListView {
                             visible: appBridge.sessionSentences.length > 0
                             anchors.fill: parent
-                            anchors.margins: 10
+                            anchors.margins: 12
                             clip: true
-                            spacing: 8
+                            spacing: 10
                             model: appBridge.sessionSentences
+                            ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
 
                             delegate: Rectangle {
+                                id: sentCard
                                 required property var modelData
                                 width: ListView.view.width
-                                height: sentCol.implicitHeight + 16
+                                height: sentCol.implicitHeight + 22
                                 radius: Theme.radiusMd
-                                color: Theme.surface
+                                color: sentArea.containsMouse ? Theme.panelHover : Theme.panelStrong
                                 border.width: 1
-                                border.color: Theme.line
+                                border.color: sentArea.containsMouse ? Theme.accentBorder : Theme.line
+
+                                Behavior on color { ColorAnimation { duration: Theme.animFast } }
+                                Behavior on border.color { ColorAnimation { duration: Theme.animFast } }
+
+                                // Subtle left mint accent bar on hover
+                                Rectangle {
+                                    anchors.left: parent.left
+                                    anchors.top: parent.top
+                                    anchors.bottom: parent.bottom
+                                    anchors.topMargin: 8
+                                    anchors.bottomMargin: 8
+                                    width: 3
+                                    radius: 2
+                                    color: Theme.accent
+                                    opacity: sentArea.containsMouse ? 1.0 : 0.0
+                                    Behavior on opacity { NumberAnimation { duration: Theme.animFast } }
+                                }
 
                                 ColumnLayout {
                                     id: sentCol
                                     anchors.fill: parent
-                                    anchors.margins: 8
-                                    spacing: 3
+                                    anchors.leftMargin: 14
+                                    anchors.rightMargin: 14
+                                    anchors.topMargin: 11
+                                    anchors.bottomMargin: 11
+                                    spacing: 5
 
                                     RowLayout {
                                         Layout.fillWidth: true
+                                        spacing: 8
+
+                                        Rectangle {
+                                            height: 20
+                                            implicitWidth: tsLbl.implicitWidth + 14
+                                            radius: 10
+                                            color: "#14ffffff"
+                                            Text {
+                                                id: tsLbl
+                                                anchors.centerIn: parent
+                                                text: modelData.time || "00:00"
+                                                color: Theme.muted
+                                                font.family: Theme.fontFamily
+                                                font.pixelSize: 11
+                                                font.weight: Font.DemiBold
+                                            }
+                                        }
+
+                                        Item { Layout.fillWidth: true }
+
                                         Text {
-                                            text: modelData.time || "00:00"
-                                            color: Theme.muted
+                                            text: "Inspect on overlay ↗"
+                                            color: Theme.accent
                                             font.family: Theme.fontFamily
                                             font.pixelSize: 11
-                                            font.weight: Font.Bold
+                                            font.weight: Font.Medium
+                                            opacity: sentArea.containsMouse ? 1.0 : 0.0
+                                            Behavior on opacity { NumberAnimation { duration: Theme.animFast } }
                                         }
-                                        Item { Layout.fillWidth: true }
                                     }
 
                                     Text {
@@ -637,27 +705,37 @@ Window {
                                         text: modelData.source || ""
                                         color: Theme.text
                                         font.family: Theme.fontFamily
-                                        font.pixelSize: 14
+                                        font.pixelSize: 15
                                         font.weight: Font.DemiBold
                                         wrapMode: Text.Wrap
+                                        lineHeight: 1.3
                                     }
 
                                     Text {
                                         visible: (modelData.translation || "") !== ""
                                         Layout.fillWidth: true
                                         text: modelData.translation || ""
-                                        color: Theme.textSoft
+                                        color: Theme.muted
                                         font.family: Theme.fontFamily
-                                        font.pixelSize: 12
+                                        font.pixelSize: 13
                                         font.italic: true
                                         wrapMode: Text.Wrap
+                                        lineHeight: 1.3
                                     }
+                                }
+
+                                MouseArea {
+                                    id: sentArea
+                                    anchors.fill: parent
+                                    hoverEnabled: true
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: appBridge.inspectSessionSentence(modelData.id)
                                 }
                             }
                         }
                     }
 
-                    // Lookup history cards (virtualized ListView)
+                    // Lookup history cards (dark glass, high-contrast)
                     Rectangle {
                         visible: sessionView.studyTab === "lookups"
                         Layout.fillWidth: true
@@ -674,56 +752,67 @@ Window {
                             color: Theme.dim
                             font.family: Theme.fontFamily
                             font.pixelSize: 13
-                            width: parent.width - 28
+                            width: parent.width - 36
                             wrapMode: Text.Wrap
                             horizontalAlignment: Text.AlignHCenter
+                            lineHeight: 1.4
                         }
 
                         ListView {
                             visible: appBridge.lookupHistory.length > 0
                             anchors.fill: parent
-                            anchors.margins: 10
+                            anchors.margins: 12
                             clip: true
-                            spacing: 8
+                            spacing: 10
                             model: appBridge.lookupHistory
+                            ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
 
                             delegate: Rectangle {
                                 required property var modelData
                                 width: ListView.view.width
-                                height: lkpCol.implicitHeight + 16
+                                height: lkpCol.implicitHeight + 22
                                 radius: Theme.radiusMd
-                                color: Theme.surface
+                                color: lkpCardArea.containsMouse ? Theme.panelHover : Theme.panelStrong
                                 border.width: 1
-                                border.color: Theme.line
+                                border.color: lkpCardArea.containsMouse ? Theme.lineStrong : Theme.line
+                                Behavior on color { ColorAnimation { duration: Theme.animFast } }
+                                Behavior on border.color { ColorAnimation { duration: Theme.animFast } }
 
                                 ColumnLayout {
                                     id: lkpCol
                                     anchors.fill: parent
-                                    anchors.margins: 8
-                                    spacing: 3
+                                    anchors.leftMargin: 14
+                                    anchors.rightMargin: 14
+                                    anchors.topMargin: 11
+                                    anchors.bottomMargin: 11
+                                    spacing: 5
 
                                     RowLayout {
                                         Layout.fillWidth: true
+                                        spacing: 8
+
                                         Text {
                                             text: modelData.word || ""
                                             color: Theme.text
                                             font.family: Theme.fontFamily
-                                            font.pixelSize: 14
+                                            font.pixelSize: 16
                                             font.weight: Font.Bold
                                         }
+
                                         Item { Layout.fillWidth: true }
+
                                         Rectangle {
                                             visible: Boolean(modelData.saved)
-                                            height: 18
-                                            implicitWidth: savedLbl.implicitWidth + 12
-                                            radius: 9
+                                            height: 20
+                                            implicitWidth: savedLbl.implicitWidth + 14
+                                            radius: 10
                                             color: Theme.accentFill
                                             border.width: 1
-                                            border.color: Theme.accent
+                                            border.color: Theme.accentBorder
                                             Text {
                                                 id: savedLbl
                                                 anchors.centerIn: parent
-                                                text: "In Anki"
+                                                text: "✓ In Anki"
                                                 color: Theme.accent
                                                 font.family: Theme.fontFamily
                                                 font.pixelSize: 10
@@ -739,18 +828,27 @@ Window {
                                         font.family: Theme.fontFamily
                                         font.pixelSize: 13
                                         wrapMode: Text.Wrap
+                                        maximumLineCount: 3
+                                        elide: Text.ElideRight
+                                        lineHeight: 1.3
                                     }
 
                                     Text {
                                         visible: (modelData.sentence || "") !== ""
                                         Layout.fillWidth: true
-                                        text: "\"" + (modelData.sentence || "") + "\""
+                                        text: "“" + (modelData.sentence || "") + "”"
                                         color: Theme.muted
                                         font.family: Theme.fontFamily
-                                        font.pixelSize: 11
+                                        font.pixelSize: 12
                                         font.italic: true
                                         wrapMode: Text.Wrap
                                     }
+                                }
+
+                                MouseArea {
+                                    id: lkpCardArea
+                                    anchors.fill: parent
+                                    hoverEnabled: true
                                 }
                             }
                         }
@@ -983,14 +1081,19 @@ Window {
                                         Layout.fillWidth: true
                                         text: appBridge.qwenUrl
                                         placeholderText: "http://127.0.0.1:8080"
+                                        placeholderTextColor: Theme.dim
                                         color: Theme.text
+                                        leftPadding: 12
+                                        rightPadding: 12
+                                        topPadding: 8
+                                        bottomPadding: 8
                                         font.family: Theme.fontFamily
                                         font.pixelSize: 13
                                         background: Rectangle {
                                             radius: Theme.radiusSm
-                                            color: Theme.surface
+                                            color: Theme.panelStrong
                                             border.width: 1
-                                            border.color: qwenUrlField.activeFocus ? Theme.accent : Theme.line
+                                            border.color: qwenUrlField.activeFocus ? Theme.accent : Theme.lineStrong
                                         }
                                     }
                                 }
@@ -1009,15 +1112,20 @@ Window {
                                         id: qwenModelField
                                         Layout.fillWidth: true
                                         text: appBridge.qwenModel
-                                        placeholderText: "qwen3-4b"
+                                        placeholderText: "qwen2.5-3b-instruct"
+                                        placeholderTextColor: Theme.dim
                                         color: Theme.text
+                                        leftPadding: 12
+                                        rightPadding: 12
+                                        topPadding: 8
+                                        bottomPadding: 8
                                         font.family: Theme.fontFamily
                                         font.pixelSize: 13
                                         background: Rectangle {
                                             radius: Theme.radiusSm
-                                            color: Theme.surface
+                                            color: Theme.panelStrong
                                             border.width: 1
-                                            border.color: qwenModelField.activeFocus ? Theme.accent : Theme.line
+                                            border.color: qwenModelField.activeFocus ? Theme.accent : Theme.lineStrong
                                         }
                                     }
                                 }

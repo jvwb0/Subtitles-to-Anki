@@ -80,6 +80,7 @@ class MainWindow(QObject):
         self.overlay.english_toggled.connect(self._on_overlay_english_toggled)
         self.overlay.word_looked_up.connect(self._on_word_looked_up)
         self.overlay.word_saved.connect(self._on_word_saved)
+        self.overlay.sidebar_sentence_selected.connect(self.inspectSessionSentence)
 
         # App state
         self.is_running = False
@@ -91,7 +92,7 @@ class MainWindow(QObject):
         self._config_dirty = False
         self._status_text = "Idle"
 
-        self._captions = CaptionBuilder()
+        self._captions = CaptionBuilder(min_hold_sec=10.0)
         self._shown_texts: list[str] = []
         self._source_caption = ""
         self._translated_caption = ""
@@ -316,6 +317,32 @@ class MainWindow(QObject):
             on_ready=lambda ok: self._qwen_test_done.emit(bool(ok)),
         )
 
+    @Slot(int)
+    def inspectSessionSentence(self, sentence_id: int):
+        """Display a past Dialogue sentence on the floating overlay for word lookup."""
+        for item in self._session_sentences:
+            if item.get("id") == sentence_id:
+                source = (item.get("source") or "").strip()
+                if not source:
+                    return
+                tokens = source.split()
+                words = [
+                    Word(tok, idx * 0.3, (idx + 1) * 0.3, confidence=0.95)
+                    for idx, tok in enumerate(tokens)
+                ]
+                translation = (item.get("translation") or "").strip()
+                self._captions.clear()
+                self._captions.add_final(words)
+                self._shown_texts = [w.text for w in words]
+                self.overlay.set_translation_visible(bool(translation) or self.controller.is_dual_subtitle_enabled)
+                self.overlay.push_words(words)
+                self.overlay.push_translation(translation)
+                self.overlay.show()
+                self._source_caption = source
+                self._translated_caption = translation
+                self.captionsChanged.emit()
+                return
+
     @Slot(str)
     def setLanguage(self, language: str):
         self._language = language
@@ -373,6 +400,11 @@ class MainWindow(QObject):
     @Slot()
     def previewOverlay(self):
         self.preview_overlay()
+
+    @Slot()
+    def toggleStudySidebar(self):
+        self.overlay.set_sidebar_sentences(self._session_sentences)
+        self.overlay.toggleStudySidebar()
 
     @Slot()
     def handleWindowClosing(self):
@@ -449,6 +481,7 @@ class MainWindow(QObject):
         self._shown_texts = []
         self.controller.reset_context_session()
         self.overlay.clear()
+        self.overlay.set_sidebar_sentences([])
         self.transcriptChanged.emit()
         self.captionsChanged.emit()
         self.studyChanged.emit()
@@ -796,7 +829,7 @@ class MainWindow(QObject):
             logger.exception("Failed to show partial words")
 
     def _refresh_overlay(self):
-        shown = self._captions.visible()
+        shown = self._captions.visible(hold=self.overlay.is_interacting)
         texts = [word.text for word in shown]
         if texts != self._shown_texts:
             self._shown_texts = texts
@@ -883,12 +916,14 @@ class MainWindow(QObject):
         })
         if len(self._session_sentences) > self.MAX_SESSION_SENTENCES:
             self._session_sentences = self._session_sentences[-self.MAX_SESSION_SENTENCES :]
+        self.overlay.set_sidebar_sentences(self._session_sentences)
         self.studyChanged.emit()
 
     def _update_session_sentence_translation(self, sentence_id: int, translated: str):
         for item in reversed(self._session_sentences):
             if item["id"] == sentence_id:
                 item["translation"] = translated
+                self.overlay.set_sidebar_sentences(self._session_sentences)
                 self.studyChanged.emit()
                 return
 

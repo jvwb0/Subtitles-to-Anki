@@ -98,3 +98,49 @@ class DefinitionController:
                 logger.exception("Stage 3b contextual enrichment failed for %r", clicked_form)
 
         threading.Thread(target=bg, daemon=True).start()
+
+    def ask_word_quick_action(
+        self,
+        action_id: str,
+        clicked_form: str,
+        source_sentence: str,
+        src_lang: str,
+        on_ready,
+        preceding_context: list[str] | tuple[str, ...] = (),
+    ):
+        """Run an on-demand Qwen quick action in a daemon thread.
+
+        Calls `on_ready(action_id, answer_text)` on the background thread where
+        `answer_text` is the response string or None if offline/unconfigured.
+        """
+        resolver = self._sense_resolver
+        if resolver is None or not hasattr(resolver, "ask_quick_action"):
+            def _notify_unavailable():
+                try:
+                    on_ready(action_id, None)
+                except Exception:
+                    logger.exception("ask_word_quick_action callback failed for %r", action_id)
+
+            threading.Thread(target=_notify_unavailable, daemon=True).start()
+            return
+
+        def bg():
+            answer = None
+            try:
+                answer = resolver.ask_quick_action(
+                    action_id=action_id,
+                    clicked_form=clicked_form,
+                    source_sentence=source_sentence,
+                    src_lang=src_lang,
+                    preceding_context=preceding_context,
+                )
+            except Exception:
+                logger.exception(
+                    "ask_word_quick_action %r failed for %r", action_id, clicked_form
+                )
+            try:
+                on_ready(action_id, answer)
+            except Exception:
+                logger.exception("ask_word_quick_action callback failed for %r", action_id)
+
+        threading.Thread(target=bg, daemon=True).start()

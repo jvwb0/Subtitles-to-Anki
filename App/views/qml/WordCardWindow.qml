@@ -1,19 +1,20 @@
 import QtQuick
-import QtQuick.Controls
 import QtQuick.Layouts
 
+// Minimal Luxury Glance Card — designed for 1-second comprehension over video.
+// Zero clutter, strict 60-30-10 dark-glass hierarchy, monochrome vector/glyph controls.
+// Click "Study sidebar →" to open the full Language Reactor-style docked right drawer.
 Window {
     id: cardWin
     flags: Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint | Qt.Tool
     color: "transparent"
     visible: false
-    width: 392
-    height: Math.max(120, Math.min(540, cardFrame.implicitHeight + 28))
+    width: 368
+    height: Math.max(120, Math.min(320, cardFrame.implicitHeight + 24))
 
     onHeightChanged: overlayBridge.syncCardHeight(height)
 
     onActiveChanged: {
-        // If user clicks outside the app/overlay while card is pinned, dismiss cleanly
         if (!active && overlayBridge.cardVisible && overlayBridge.cardPinned && !overlayBridge.modalOpen) {
             overlayBridge.dismissCard()
         }
@@ -37,41 +38,56 @@ Window {
             }
         }
 
-        // Main floating dictionary card container
         Rectangle {
             id: cardFrame
             x: 16
             y: 8
-            width: 360
-            implicitHeight: cardContent.implicitHeight + 32
-            height: Math.min(510, implicitHeight)
-            radius: Theme.radius
-            color: Theme.cardBg
+            width: 336
+            implicitHeight: cardCol.implicitHeight + 32
+            height: Math.min(296, implicitHeight)
+            radius: 16
+            color: "#f411151b"
             border.width: 1
-            border.color: Theme.cardBorder
+            border.color: overlayBridge.cardPinned ? Theme.accentBorder : "#22ffffff"
+            clip: true
 
-            // Smooth GPU fade + slide animation
+            Behavior on border.color { ColorAnimation { duration: Theme.animFast } }
+
+            // Subtle top accent hairline
+            Rectangle {
+                anchors.top: parent.top
+                anchors.left: parent.left
+                anchors.right: parent.right
+                height: 2
+                gradient: Gradient {
+                    orientation: Gradient.Horizontal
+                    GradientStop { position: 0.0; color: "transparent" }
+                    GradientStop { position: 0.5; color: overlayBridge.cardPinned ? Theme.accent : "#6064d8b5" }
+                    GradientStop { position: 1.0; color: "transparent" }
+                }
+            }
+
             opacity: overlayBridge.cardVisible ? 1.0 : 0.0
             transform: Translate {
-                y: overlayBridge.cardVisible ? 0 : 6
+                y: overlayBridge.cardVisible ? 0 : 8
                 Behavior on y {
-                    NumberAnimation { duration: 130; easing.type: Easing.OutCubic }
+                    NumberAnimation { duration: 150; easing.type: Easing.OutCubic }
                 }
             }
             Behavior on opacity {
-                NumberAnimation {
-                    duration: 130
-                    easing.type: Easing.OutCubic
-                }
+                NumberAnimation { duration: 150; easing.type: Easing.OutCubic }
             }
 
             ColumnLayout {
-                id: cardContent
+                id: cardCol
                 anchors.fill: parent
-                anchors.margins: 16
+                anchors.leftMargin: 18
+                anchors.rightMargin: 18
+                anchors.topMargin: 16
+                anchors.bottomMargin: 14
                 spacing: 10
 
-                // ── Header: Word + Speak + Pin ───────────────────────────
+                // ── Zone 1: Crisp 1-Row Header ───────────────────────────
                 RowLayout {
                     Layout.fillWidth: true
                     spacing: 8
@@ -80,58 +96,90 @@ Window {
                         text: overlayBridge.cardWord
                         color: "#ffffff"
                         font.family: Theme.fontFamily
-                        font.pixelSize: 24
+                        font.pixelSize: 22
                         font.weight: Font.Bold
                         elide: Text.ElideRight
-                        Layout.maximumWidth: 230
+                        Layout.maximumWidth: 160
                     }
 
-                    // Pronounce button
                     Rectangle {
-                        width: 28
-                        height: 28
-                        radius: 8
-                        color: speakArea.containsMouse ? "#1affffff" : "transparent"
-                        Behavior on color { ColorAnimation { duration: Theme.animFast } }
+                        visible: overlayBridge.cardPos !== ""
+                        implicitWidth: posLbl.implicitWidth + 12
+                        implicitHeight: 20
+                        radius: 10
+                        color: "#14ffffff"
+                        Text {
+                            id: posLbl
+                            anchors.centerIn: parent
+                            text: overlayBridge.cardPos.toUpperCase()
+                            color: "#98a3b3"
+                            font.family: Theme.fontFamily
+                            font.pixelSize: 9
+                            font.weight: Font.Bold
+                            font.letterSpacing: 0.7
+                        }
+                    }
 
+                    Text {
+                        visible: overlayBridge.cardPrimaryPron !== ""
+                        text: overlayBridge.cardPrimaryPron
+                        color: "#7f8a9a"
+                        font.family: Theme.fontFamily
+                        font.pixelSize: 11
+                        elide: Text.ElideRight
+                        Layout.fillWidth: true
+                    }
+
+                    Item {
+                        visible: overlayBridge.cardPrimaryPron === ""
+                        Layout.fillWidth: true
+                    }
+
+                    // Monochrome audio button (scene clip when available, else TTS)
+                    Rectangle {
+                        width: 26
+                        height: 26
+                        radius: 8
+                        color: audioMA.containsMouse ? "#1affffff" : "#0effffff"
+                        Behavior on color { ColorAnimation { duration: Theme.animFast } }
                         Text {
                             anchors.centerIn: parent
-                            text: "🔊"
-                            font.pixelSize: 13
-                            color: speakArea.containsMouse ? Theme.accent : Theme.muted
+                            text: "▶"
+                            color: audioMA.containsMouse ? Theme.accent : "#98a3b3"
+                            font.pixelSize: 10
                         }
-
                         MouseArea {
-                            id: speakArea
+                            id: audioMA
                             anchors.fill: parent
                             hoverEnabled: true
                             cursorShape: Qt.PointingHandCursor
-                            onClicked: overlayBridge.speakActiveWord()
+                            onClicked: {
+                                if (overlayBridge.hasSceneAudio) {
+                                    overlayBridge.playSceneClip()
+                                } else {
+                                    overlayBridge.speakActiveWord()
+                                }
+                            }
                         }
                     }
 
-                    Item { Layout.fillWidth: true }
-
-                    // Pin / Bookmark button
+                    // Monochrome pin indicator
                     Rectangle {
-                        width: 30
-                        height: 30
+                        width: 26
+                        height: 26
                         radius: 8
-                        color: pinArea.containsMouse ? "#1affffff" : "transparent"
+                        color: overlayBridge.cardPinned
+                            ? Theme.accentFill
+                            : (pinMA.containsMouse ? "#1affffff" : "transparent")
                         Behavior on color { ColorAnimation { duration: Theme.animFast } }
-
                         Text {
                             anchors.centerIn: parent
-                            text: overlayBridge.cardPinned ? "⚑" : "⚐"
-                            font.pixelSize: 15
-                            color: overlayBridge.cardPinned
-                                ? Theme.accent
-                                : (pinArea.containsMouse ? "#ffffff" : Theme.muted)
-                            Behavior on color { ColorAnimation { duration: Theme.animFast } }
+                            text: overlayBridge.cardPinned ? "◆" : "◇"
+                            color: overlayBridge.cardPinned ? Theme.accent : "#8b95a5"
+                            font.pixelSize: 12
                         }
-
                         MouseArea {
-                            id: pinArea
+                            id: pinMA
                             anchors.fill: parent
                             hoverEnabled: true
                             cursorShape: Qt.PointingHandCursor
@@ -140,70 +188,67 @@ Window {
                     }
                 }
 
-                // ── Subheader: Base form + POS pill ──────────────────────
-                RowLayout {
-                    visible: overlayBridge.cardBaseForm !== "" || overlayBridge.cardPos !== ""
-                    Layout.fillWidth: true
-                    spacing: 8
-
-                    Text {
-                        visible: overlayBridge.cardBaseForm !== ""
-                        text: overlayBridge.cardBaseForm
-                        color: Theme.accent
-                        font.family: Theme.fontFamily
-                        font.pixelSize: 12
-                        font.weight: Font.DemiBold
-                    }
-
-                    Rectangle {
-                        visible: overlayBridge.cardPos !== ""
-                        implicitWidth: posLabel.implicitWidth + 16
-                        implicitHeight: 22
-                        radius: 11
-                        color: "#14ffffff"
-                        border.width: 1
-                        border.color: "#1fffffff"
-
-                        Text {
-                            id: posLabel
-                            anchors.centerIn: parent
-                            text: overlayBridge.cardPos
-                            color: Theme.textSoft
-                            font.family: Theme.fontFamily
-                            font.pixelSize: 11
-                            font.weight: Font.Medium
-                        }
-                    }
-                }
-
-                // ── Primary Definition / Loading / Error ─────────────────
+                // ── Zone 2: Hero Meaning (Uncluttered Focal Point) ───────
                 ColumnLayout {
                     Layout.fillWidth: true
-                    spacing: 4
+                    spacing: 5
+
+                    RowLayout {
+                        visible: overlayBridge.cardBaseForm !== ""
+                            || overlayBridge.cardEnriched
+                            || overlayBridge.cardEnriching
+                        Layout.fillWidth: true
+                        spacing: 8
+
+                        Text {
+                            visible: overlayBridge.cardBaseForm !== ""
+                            text: "← " + overlayBridge.cardBaseForm
+                            color: Theme.accent
+                            font.family: Theme.fontFamily
+                            font.pixelSize: 12
+                            font.weight: Font.DemiBold
+                        }
+
+                        Item { Layout.fillWidth: true }
+
+                        Text {
+                            visible: overlayBridge.cardEnriched || overlayBridge.cardEnriching
+                            text: overlayBridge.cardEnriching ? "✦ Refining…" : "✦ Context"
+                            color: Theme.accent
+                            font.family: Theme.fontFamily
+                            font.pixelSize: 10
+                            font.weight: Font.DemiBold
+                            opacity: overlayBridge.cardEnriching ? 0.7 : 1.0
+                        }
+                    }
 
                     Text {
                         visible: overlayBridge.cardError === ""
                         Layout.fillWidth: true
                         text: overlayBridge.cardLoading
-                            ? "Loading definition…"
+                            ? "Looking up…"
                             : overlayBridge.cardDefinition
-                        color: overlayBridge.cardLoading ? Theme.muted : "#ffffff"
+                        color: overlayBridge.cardLoading ? "#8b95a5" : "#f7f9fc"
                         font.family: Theme.fontFamily
-                        font.pixelSize: 14
+                        font.pixelSize: 16
                         font.weight: overlayBridge.cardLoading ? Font.Normal : Font.DemiBold
                         wrapMode: Text.Wrap
-                        lineHeight: 1.35
+                        maximumLineCount: 3
+                        elide: Text.ElideRight
+                        lineHeight: 1.38
                     }
 
                     Text {
                         visible: overlayBridge.cardError === "" && overlayBridge.cardUsageNote !== ""
                         Layout.fillWidth: true
                         text: overlayBridge.cardUsageNote
-                        color: Theme.muted
+                        color: "#98a3b3"
                         font.family: Theme.fontFamily
                         font.pixelSize: 12
                         font.italic: true
                         wrapMode: Text.Wrap
+                        maximumLineCount: 2
+                        elide: Text.ElideRight
                     }
 
                     Text {
@@ -217,413 +262,69 @@ Window {
                     }
                 }
 
-                // ── Metadata Divider + Grid ──────────────────────────────
+                // Hairline divider
                 Rectangle {
-                    visible: overlayBridge.cardMetaRows.length > 0
                     Layout.fillWidth: true
                     height: 1
-                    color: Theme.cardDivider
+                    color: "#14ffffff"
                 }
 
-                GridLayout {
-                    visible: overlayBridge.cardMetaRows.length > 0
-                    Layout.fillWidth: true
-                    columns: 2
-                    columnSpacing: 14
-                    rowSpacing: 4
-
-                    Repeater {
-                        model: overlayBridge.cardMetaRows
-
-                        delegate: Text {
-                            required property var modelData
-                            required property int index
-                            text: modelData.text
-                            color: modelData.isKey ? Theme.dim : Theme.textSoft
-                            font.family: Theme.fontFamily
-                            font.pixelSize: 12
-                            font.weight: modelData.isKey ? Font.Normal : Font.DemiBold
-                            Layout.fillWidth: !modelData.isKey
-                            wrapMode: Text.Wrap
-                        }
-                    }
-                }
-
-                // ── Example Quote Box ────────────────────────────────────
-                Rectangle {
-                    visible: overlayBridge.cardQuoteHtml !== ""
-                    Layout.fillWidth: true
-                    implicitHeight: quoteCol.implicitHeight + 18
-                    radius: Theme.radiusMd
-                    color: Theme.quoteBg
-                    border.width: 1
-                    border.color: Theme.cardDivider
-
-                    RowLayout {
-                        anchors.fill: parent
-                        anchors.margins: 10
-                        spacing: 8
-
-                        Text {
-                            text: "“"
-                            color: Theme.dim
-                            font.pixelSize: 16
-                            font.weight: Font.Bold
-                            Layout.alignment: Qt.AlignTop
-                        }
-
-                        ColumnLayout {
-                            id: quoteCol
-                            Layout.fillWidth: true
-                            spacing: 3
-
-                            Text {
-                                Layout.fillWidth: true
-                                text: overlayBridge.cardQuoteHtml
-                                textFormat: Text.RichText
-                                color: Theme.textSoft
-                                font.family: Theme.fontFamily
-                                font.pixelSize: 13
-                                wrapMode: Text.Wrap
-                                lineHeight: 1.35
-                            }
-
-                            Text {
-                                visible: overlayBridge.cardQuoteTranslation !== ""
-                                Layout.fillWidth: true
-                                text: overlayBridge.cardQuoteTranslation
-                                color: Theme.muted
-                                font.family: Theme.fontFamily
-                                font.pixelSize: 12
-                                font.italic: true
-                                wrapMode: Text.Wrap
-                            }
-                        }
-                    }
-                }
-
-                // ── Expandable More Details Section ──────────────────────
-                Item {
-                    visible: overlayBridge.cardExpanded
-                    Layout.fillWidth: true
-                    Layout.fillHeight: visible
-                    Layout.minimumHeight: visible ? Math.min(80, detailsCol.implicitHeight + 6) : 0
-                    Layout.preferredHeight: visible ? Math.min(180, Math.max(46, detailsCol.implicitHeight + 6)) : 0
-                    Layout.maximumHeight: visible ? 220 : 0
-                    clip: true
-
-                    Flickable {
-                        anchors.fill: parent
-                        contentWidth: width
-                        contentHeight: detailsCol.implicitHeight
-                        boundsBehavior: Flickable.StopAtBounds
-                        ScrollBar.vertical: ScrollBar {
-                            policy: ScrollBar.AsNeeded
-                        }
-
-                        ColumnLayout {
-                            id: detailsCol
-                            width: parent.width - 8
-                            spacing: 8
-
-                            Text {
-                                visible: overlayBridge.detailsLoading
-                                text: "Loading full details…"
-                                color: Theme.muted
-                                font.family: Theme.fontFamily
-                                font.pixelSize: 12
-                            }
-
-                            Text {
-                                visible: !overlayBridge.detailsLoading
-                                    && overlayBridge.cardSenses.length === 0
-                                    && overlayBridge.cardForms.length === 0
-                                    && overlayBridge.cardExtraProns.length === 0
-                                    && overlayBridge.cardCollocations.length === 0
-                                    && overlayBridge.cardGrammarNote === ""
-                                text: overlayBridge.detailsError !== ""
-                                    ? overlayBridge.detailsError
-                                    : "No additional dictionary details available."
-                                color: overlayBridge.detailsError !== "" ? Theme.danger : Theme.muted
-                                font.family: Theme.fontFamily
-                                font.pixelSize: 12
-                                wrapMode: Text.Wrap
-                                Layout.fillWidth: true
-                            }
-
-                            Text {
-                                visible: overlayBridge.cardSenses.length > 0
-                                text: "MORE MEANINGS"
-                                color: Theme.accent
-                                font.family: Theme.fontFamily
-                                font.pixelSize: 10
-                                font.weight: Font.ExtraBold
-                                font.letterSpacing: 1.0
-                            }
-
-                            Repeater {
-                                model: overlayBridge.cardSenses
-
-                                delegate: ColumnLayout {
-                                    required property var modelData
-                                    required property int index
-                                    Layout.fillWidth: true
-                                    spacing: 2
-
-                                    Text {
-                                        Layout.fillWidth: true
-                                        text: (index + 1) + ". " + modelData.definition
-                                            + (modelData.tagsText ? " [" + modelData.tagsText + "]" : "")
-                                        color: Theme.textSoft
-                                        font.family: Theme.fontFamily
-                                        font.pixelSize: 12
-                                        wrapMode: Text.Wrap
-                                    }
-
-                                    Text {
-                                        visible: modelData.example !== ""
-                                        Layout.fillWidth: true
-                                        Layout.leftMargin: 12
-                                        text: "e.g. " + modelData.example
-                                        color: Theme.muted
-                                        font.family: Theme.fontFamily
-                                        font.pixelSize: 12
-                                        font.italic: true
-                                        wrapMode: Text.Wrap
-                                    }
-
-                                    Text {
-                                        visible: modelData.synonyms !== ""
-                                        Layout.fillWidth: true
-                                        Layout.leftMargin: 12
-                                        text: "≈ " + modelData.synonyms
-                                        color: Theme.accent
-                                        font.family: Theme.fontFamily
-                                        font.pixelSize: 11
-                                        wrapMode: Text.Wrap
-                                    }
-
-                                    Text {
-                                        visible: (modelData.antonyms || "") !== ""
-                                        Layout.fillWidth: true
-                                        Layout.leftMargin: 12
-                                        text: "≠ " + modelData.antonyms
-                                        color: Theme.danger
-                                        font.family: Theme.fontFamily
-                                        font.pixelSize: 11
-                                        wrapMode: Text.Wrap
-                                    }
-                                }
-                            }
-
-                            Text {
-                                visible: overlayBridge.cardCollocations.length > 0
-                                Layout.topMargin: 4
-                                text: "COLLOCATIONS & CHUNKS"
-                                color: Theme.accent
-                                font.family: Theme.fontFamily
-                                font.pixelSize: 10
-                                font.weight: Font.ExtraBold
-                                font.letterSpacing: 1.0
-                            }
-
-                            Flow {
-                                visible: overlayBridge.cardCollocations.length > 0
-                                Layout.fillWidth: true
-                                spacing: 5
-
-                                Repeater {
-                                    model: overlayBridge.cardCollocations
-                                    delegate: Rectangle {
-                                        required property var modelData
-                                        implicitWidth: collTxt.implicitWidth + 14
-                                        implicitHeight: 22
-                                        radius: 6
-                                        color: "#14ffffff"
-                                        border.width: 1
-                                        border.color: Theme.cardDivider
-
-                                        Text {
-                                            id: collTxt
-                                            anchors.centerIn: parent
-                                            text: modelData
-                                            color: Theme.textSoft
-                                            font.family: Theme.fontFamily
-                                            font.pixelSize: 11
-                                        }
-                                    }
-                                }
-                            }
-
-                            Text {
-                                visible: overlayBridge.cardGrammarNote !== ""
-                                Layout.topMargin: 4
-                                text: "GRAMMAR"
-                                color: Theme.accent
-                                font.family: Theme.fontFamily
-                                font.pixelSize: 10
-                                font.weight: Font.ExtraBold
-                                font.letterSpacing: 1.0
-                            }
-
-                            Text {
-                                visible: overlayBridge.cardGrammarNote !== ""
-                                Layout.fillWidth: true
-                                text: overlayBridge.cardGrammarNote
-                                color: Theme.textSoft
-                                font.family: Theme.fontFamily
-                                font.pixelSize: 12
-                                wrapMode: Text.Wrap
-                            }
-
-                            Text {
-                                visible: overlayBridge.cardForms.length > 0
-                                Layout.topMargin: 4
-                                text: "KEY FORMS"
-                                color: Theme.accent
-                                font.family: Theme.fontFamily
-                                font.pixelSize: 10
-                                font.weight: Font.ExtraBold
-                                font.letterSpacing: 1.0
-                            }
-
-                            Flow {
-                                visible: overlayBridge.cardForms.length > 0
-                                Layout.fillWidth: true
-                                spacing: 5
-
-                                Repeater {
-                                    model: overlayBridge.cardForms
-                                    delegate: Rectangle {
-                                        required property var modelData
-                                        implicitWidth: formTxt.implicitWidth + 14
-                                        implicitHeight: 22
-                                        radius: 6
-                                        color: "#14ffffff"
-                                        border.width: 1
-                                        border.color: Theme.cardDivider
-
-                                        Text {
-                                            id: formTxt
-                                            anchors.centerIn: parent
-                                            text: modelData
-                                            color: Theme.textSoft
-                                            font.family: Theme.fontFamily
-                                            font.pixelSize: 11
-                                        }
-                                    }
-                                }
-                            }
-
-                            Text {
-                                visible: overlayBridge.cardExtraProns.length > 0
-                                Layout.topMargin: 4
-                                text: "PRONUNCIATION VARIANTS"
-                                color: Theme.accent
-                                font.family: Theme.fontFamily
-                                font.pixelSize: 10
-                                font.weight: Font.ExtraBold
-                                font.letterSpacing: 1.0
-                            }
-
-                            Text {
-                                visible: overlayBridge.cardExtraProns.length > 0
-                                Layout.fillWidth: true
-                                text: overlayBridge.cardExtraProns.join(" · ")
-                                color: Theme.muted
-                                font.family: Theme.fontFamily
-                                font.pixelSize: 11
-                                wrapMode: Text.Wrap
-                            }
-                        }
-                    }
-                }
-
-                // ── Footer: More Details + Add to Anki ───────────────────
+                // ── Zone 3: Minimal Action Footer ────────────────────────
                 RowLayout {
                     Layout.fillWidth: true
-                    Layout.topMargin: 2
-                    spacing: 8
+                    spacing: 10
 
                     Rectangle {
-                        implicitHeight: 34
-                        implicitWidth: detBtnRow.implicitWidth + 20
-                        radius: Theme.radiusSm
-                        color: detBtnArea.containsMouse ? "#1affffff" : "#0effffff"
-                        border.width: 1
-                        border.color: Theme.cardBorder
-
+                        height: 30
+                        implicitWidth: deepLbl.implicitWidth + 18
+                        radius: 9
+                        color: deepMA.containsMouse ? "#16ffffff" : "transparent"
                         Behavior on color { ColorAnimation { duration: Theme.animFast } }
 
-                        RowLayout {
-                            id: detBtnRow
+                        Text {
+                            id: deepLbl
                             anchors.centerIn: parent
-                            spacing: 6
-
-                            Text {
-                                text: overlayBridge.cardExpanded ? "Less details" : "More details"
-                                color: Theme.textSoft
-                                font.family: Theme.fontFamily
-                                font.pixelSize: 12
-                                font.weight: Font.DemiBold
-                            }
-
-                            Text {
-                                text: overlayBridge.cardExpanded ? "⌃" : "⌄"
-                                color: Theme.muted
-                                font.pixelSize: 12
-                                font.weight: Font.Bold
-                            }
+                            text: "Study sidebar →"
+                            color: deepMA.containsMouse ? "#ffffff" : "#98a3b3"
+                            font.family: Theme.fontFamily
+                            font.pixelSize: 12
+                            font.weight: Font.Medium
                         }
 
                         MouseArea {
-                            id: detBtnArea
+                            id: deepMA
                             anchors.fill: parent
                             hoverEnabled: true
                             cursorShape: Qt.PointingHandCursor
-                            onClicked: overlayBridge.toggleExpanded()
+                            onClicked: overlayBridge.openStudySidebar()
                         }
                     }
 
                     Item { Layout.fillWidth: true }
 
                     Rectangle {
-                        implicitHeight: 34
-                        implicitWidth: ankiBtnRow.implicitWidth + 24
-                        radius: Theme.radiusSm
+                        height: 30
+                        implicitWidth: ankiLbl.implicitWidth + 22
+                        radius: 9
                         color: overlayBridge.cardSaved
-                            ? "#2964d8b5"
-                            : (ankiBtnArea.containsMouse ? Theme.accentHover : Theme.accent)
+                            ? Theme.accentFill
+                            : (ankiMA.containsMouse ? Theme.accentHover : Theme.accent)
                         border.width: overlayBridge.cardSaved ? 1 : 0
                         border.color: Theme.accentBorder
-                        scale: ankiBtnArea.pressed ? 0.96 : 1.0
-
                         Behavior on color { ColorAnimation { duration: Theme.animFast } }
-                        Behavior on scale { NumberAnimation { duration: 80; easing.type: Easing.OutCubic } }
 
-                        RowLayout {
-                            id: ankiBtnRow
+                        Text {
+                            id: ankiLbl
                             anchors.centerIn: parent
-                            spacing: 6
-
-                            Text {
-                                text: overlayBridge.cardSaved ? "✓" : "+"
-                                color: overlayBridge.cardSaved ? Theme.accent : Theme.accentDarkText
-                                font.pixelSize: 14
-                                font.weight: Font.ExtraBold
-                            }
-
-                            Text {
-                                text: overlayBridge.cardSaved ? "Saved" : "Add to Anki"
-                                color: overlayBridge.cardSaved ? Theme.accent : Theme.accentDarkText
-                                font.family: Theme.fontFamily
-                                font.pixelSize: 13
-                                font.weight: Font.Bold
-                            }
+                            text: overlayBridge.cardSaved ? "✓ Saved" : "+ Anki"
+                            color: overlayBridge.cardSaved ? Theme.accent : Theme.accentDarkText
+                            font.family: Theme.fontFamily
+                            font.pixelSize: 12
+                            font.weight: Font.Bold
                         }
 
                         MouseArea {
-                            id: ankiBtnArea
+                            id: ankiMA
                             anchors.fill: parent
                             hoverEnabled: true
                             cursorShape: Qt.PointingHandCursor
@@ -631,20 +332,6 @@ Window {
                         }
                     }
                 }
-            }
-
-            // Downward caret aligned to the hovered word's horizontal center
-            Rectangle {
-                id: caret
-                width: 12
-                height: 12
-                rotation: 45
-                x: Math.max(22, Math.min(overlayBridge.cardCaretX - width / 2, cardFrame.width - 22 - width))
-                y: cardFrame.height - 6
-                color: "#f513171c"
-                border.width: 1
-                border.color: Theme.cardBorder
-                z: -1
             }
         }
     }

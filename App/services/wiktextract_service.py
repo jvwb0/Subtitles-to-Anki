@@ -195,18 +195,31 @@ class WiktextractService(IDefinitionProvider):
     def _pick_best_entry(rows: list[tuple], original_word: str) -> dict | None:
         if not rows:
             return None
-        # Prefer exact case match with non-inflection senses
-        best: dict | None = None
-        for w, _pos, raw_json in rows:
+        # Prefer lowercase common entries (e.g. sentence-initial "Eu" -> "eu" = "I",
+        # not a rare capitalized honorific/proper-noun entry).
+        lower_target = original_word.lower()
+        scored: list[tuple[int, dict]] = []
+        for w, pos, raw_json in rows:
             try:
                 parsed = json.loads(raw_json)
             except json.JSONDecodeError:
                 continue
-            if w == original_word and not WiktextractService._is_pure_inflection_entry(parsed):
-                return parsed
-            if best is None:
-                best = parsed
-        return best
+            senses = parsed.get("senses") or []
+            first_def = (senses[0].get("definition") or "").lower() if senses else ""
+            score = 0
+            if w == lower_target:
+                score += 4
+            if not WiktextractService._is_pure_inflection_entry(parsed):
+                score += 3
+            if pos and pos.lower() != "name":
+                score += 2
+            if "honorific" in first_def or "letter-case" in first_def:
+                score -= 5
+            scored.append((score, parsed))
+        if not scored:
+            return None
+        scored.sort(key=lambda item: item[0], reverse=True)
+        return scored[0][1]
 
     @staticmethod
     def _is_pure_inflection_entry(entry: dict) -> bool:

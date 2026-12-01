@@ -336,6 +336,34 @@ Set-Location App; ..\.venv\Scripts\python.exe main.py
 - Mutating live `BR::*` templates or bulk-migrating existing notes without backup and approval
 - Training/fine-tuning an LLM or building a bloated proficiency/CEFR tracker
 
+### Next Session Action Plan (Added 2026-12-01 — Ready for Tomorrow's Agent)
+
+**1. Immediate Bug Fixes (Confirmed in Live YouTube Screenshots):**
+- **Fix Study Sidebar `"Loading meanings..."` stall (`App/views/subtitle_overlay.py`):**
+  - In `_open_card()`, when `self._sidebar_visible` is `True`, call `_ensure_details_loaded(word_id)` immediately on hover (not only on click/pin).
+  - In `_apply_full_details()`, call `self._apply_details_to_view(det_payload)` whenever `self._card_expanded or self._sidebar_visible` (previously gated only on `_card_expanded`).
+- **Fix `WiktextractService` POS & Sense Ranking (`App/services/wiktextract_service.py`):**
+  - Strongly deprioritize non-lexical POS (`character`, `symbol`, `letter`, `punct`, `name`) and archaic/rare/honorific senses so common words never return garbage (e.g. `o` returned `"CHARACTER: The fifteenth letter of the Portuguese alphabet"` instead of `"ARTICLE: the"`).
+  - Merge senses across multiple POS rows for the same word (`entries WHERE word_lower=?`) instead of picking only 1 row, so `Meanings` shows all real grammatical uses (`o` = article *"the"* + pronoun *"him/it"*).
+- **Persist & Auto-Connect Qwen Settings (`App/views/main_window.py` + small JSON config):**
+  - Save Qwen URL/model (`http://127.0.0.1:8080` or Predator LAN IP) and auto-probe on startup so Stage 3b contextual disambiguation and Path 2 Qwen translation activate automatically whenever `llama-server` is running.
+
+**2. Context-Awareness & Linguistic Quality Upgrades:**
+- Pass **all candidate senses from all matching POS entries** in `WiktextractService` + the **rolling dialogue context** from `RollingContextBuffer` into `QwenSenseService` (Stage 3b) so Qwen picks the exact right attested sense for the scene (e.g. `tocar` = *"to play"* in music context vs *"to touch"*; `o` = *"the"* before a noun) rather than guessing blind.
+- Ensure `br_spoken_lexicon` entries (`tava`, `tô`, `pra`, `cê`, `né`, MWE chunks) always take priority over raw Wiktionary `"eye dialect"` glosses in both the Glance Card and the Study Sidebar.
+- Benchmark `Qwen3-4B-Q4_K_M` (thinking disabled) or `Qwen2.5-7B-Instruct-Q4_K_M` against `Qwen2.5-3B` on `tools/qwen_server.py benchmark` for idiomatic BR-PT accuracy (`Manda ver`, `Pois é`, `Paguei mó mico`).
+
+**3. Language Reactor / Migaku-Grade Learning Features:**
+- **Clickable individual words inside the Study Sidebar's Live Dialogue Feed** (`StudySidebar.qml`) so you can click any word in any past sentence directly inside the sidebar without bouncing back to the bottom overlay.
+- **Word status highlighting on subtitles & sidebar:** Subtle visual cue for words already exported to Anki (`In Anki`) or marked `Known` vs. `Learning` (stored lightly in SQLite).
+- **Keyboard-first watching flow:** `←`/`→` step between words on the subtitle bar, `R` replay real scene audio clip, `S` toggle Study Sidebar, `A` open Anki preview, `Esc` dismiss.
+- **Overlay ergonomics:** Draggable subtitle bar position + user-adjustable font size & pill opacity in Settings.
+- **Live Anki end-to-end verification:** Test real `BR::*` export + `±150 ms` scene audio upload (`storeMediaFile`) against live Anki Desktop.
+
+**4. Phrases, Idioms, Sayings & Arbitrary Multi-Word Selection:**
+- **Wiktextract multi-word n-gram lookup (`App/services/wiktextract_service.py`):** `data/wiktextract_pt.db` already contains thousands of Portuguese multi-word idioms, sayings, and proverbs in `entries.word_lower`; query 2–4 word windows around the hovered token (< 1 ms) in addition to `br_spoken_lexicon` so phrases/sayings are detected automatically offline.
+- **Arbitrary phrase selection (`SubtitleBar.qml` & `StudySidebar.qml`):** Support `Shift+Click` or drag-select across 2–6 consecutive words to look up *any* phrase/saying (even ones not in Wiktionary), highlighting the full selected span and sending it to Qwen Stage 3b for natural idiomatic meaning + `literal_meaning` + `BR::Lexical` (`05 Chunks & Expressions`) Anki drafting.
+
 ### Verification Gates
 No phase is complete until: (1) targeted `unittest` suite passes, (2) real WAV replay or live viewing session confirms behavior, (3) UI is visually verified, (4) memory/thread cleanup is checked, and (5) status is reported honestly.
 

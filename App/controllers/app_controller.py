@@ -193,6 +193,24 @@ class AppController:
             attested_senses=attested_senses,
         )
 
+    def ask_word_quick_action(
+        self,
+        action_id: str,
+        clicked_form: str,
+        source_sentence: str,
+        src_lang: str,
+        on_ready,
+        preceding_context: list[str] | tuple[str, ...] = (),
+    ):
+        self._definitions.ask_word_quick_action(
+            action_id=action_id,
+            clicked_form=clicked_form,
+            source_sentence=source_sentence,
+            src_lang=src_lang,
+            on_ready=on_ready,
+            preceding_context=preceding_context,
+        )
+
     # ==================================================================
     # Anki methods  (always available, no model needed)
     # ==================================================================

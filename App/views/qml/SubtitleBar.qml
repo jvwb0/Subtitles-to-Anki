@@ -30,6 +30,7 @@ Window {
 
             HoverHandler {
                 id: barHover
+                onHoveredChanged: overlayBridge.onBarHoverChanged(hovered)
             }
 
             Rectangle {

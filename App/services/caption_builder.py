@@ -23,8 +23,9 @@ class CaptionBuilder:
     MIN_HOLD_SEC        = 1.5   # shortest time a caption stays visible
     HOLD_PER_CHAR_SEC   = 0.05  # extra reading time per character
 
-    def __init__(self, clock: Callable[[], float] = time.monotonic):
+    def __init__(self, clock: Callable[[], float] = time.monotonic, min_hold_sec: float | None = None):
         self._clock = clock
+        self._min_hold_sec = self.MIN_HOLD_SEC if min_hold_sec is None else min_hold_sec
         self._committed: list[Word] = []
         self._partial: list[Word] = []
         self._expires_at = 0.0
@@ -58,9 +59,15 @@ class CaptionBuilder:
         if self._partial:
             self._extend_hold()
 
-    def visible(self) -> list[Word]:
-        """Words currently on screen; empty once the caption has expired."""
-        if (self._committed or self._partial) and self._clock() >= self._expires_at:
+    def visible(self, hold: bool = False) -> list[Word]:
+        """Words currently on screen; empty once the caption has expired.
+
+        When `hold=True` (e.g. user is hovering the subtitle bar or reading a
+        word card), expiry is paused so captions never vanish under the cursor.
+        """
+        if hold and (self._committed or self._partial):
+            self._extend_hold()
+        elif (self._committed or self._partial) and self._clock() >= self._expires_at:
             self.clear()
         return self._compose()[0]
 
@@ -92,7 +99,7 @@ class CaptionBuilder:
 
     def _extend_hold(self):
         shown = self._compose()[0]
-        hold = max(self.MIN_HOLD_SEC, self.HOLD_PER_CHAR_SEC * self._char_count(shown))
+        hold = max(self._min_hold_sec, self.HOLD_PER_CHAR_SEC * self._char_count(shown))
         self._expires_at = self._clock() + hold
 
     def _starts_new_caption(self, shown: list[Word], word: Word) -> bool:

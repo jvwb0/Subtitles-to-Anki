@@ -229,6 +229,108 @@ class ContextCacheAndQwenTests(unittest.TestCase):
         self.assertTrue(ev.wait(timeout=2.0))
         self.assertEqual(done[0]["contextual_meaning"], "I don't care")
 
+    def test_qwen_quick_action_strips_think_and_sends_expected_payload(self):
+        svc = QwenSenseService(base_url="http://127.0.0.1:8080", model="qwen3-4b")
+        try:
+            mock_resp = MagicMock()
+            mock_resp.raise_for_status.return_value = None
+            mock_resp.json.return_value = {
+                "choices": [{
+                    "message": {
+                        "content": (
+                            "<think>reasoning here</think>\n"
+                            "Used as an informal warning not to slip up or be careless."
+                        )
+                    }
+                }]
+            }
+            svc._client.post = MagicMock(return_value=mock_resp)
+
+            answer = svc.ask_quick_action(
+                "why_here",
+                "dar mole",
+                "Não dá mole não!",
+                "pt",
+                preceding_context=["Fica esperto."],
+            )
+            self.assertEqual(
+                answer,
+                "Used as an informal warning not to slip up or be careless.",
+            )
+            sent_payload = svc._client.post.call_args.kwargs["json"]
+            self.assertTrue(sent_payload["cache_prompt"])
+            self.assertFalse(sent_payload["chat_template_kwargs"]["enable_thinking"])
+            self.assertEqual(sent_payload["temperature"], 0.15)
+            self.assertEqual(sent_payload["max_tokens"], 140)
+            self.assertIn("Fica esperto.", sent_payload["messages"][1]["content"])
+        finally:
+            svc.close()
+
+    def test_qwen_quick_action_unknown_or_error_returns_none(self):
+        svc = QwenSenseService(base_url="http://127.0.0.1:8080", model="qwen3-4b")
+        try:
+            svc._client.post = MagicMock(side_effect=RuntimeError("offline"))
+            self.assertIsNone(
+                svc.ask_quick_action("unknown_action", "tô", "Tô indo.", "pt")
+            )
+            svc._client.post.assert_not_called()
+
+            self.assertIsNone(
+                svc.ask_quick_action("fresh_example", "tô", "Tô indo.", "pt")
+            )
+            svc._client.post.assert_called_once()
+        finally:
+            svc.close()
+
+    def test_definition_controller_ask_word_quick_action(self):
+        import threading
+
+        fake_defs = MagicMock()
+        fake_resolver = MagicMock()
+        fake_resolver.ask_quick_action.return_value = "Spoken: tô indo\nFormal: estou indo"
+        ctrl = DefinitionController(fake_defs, sense_resolver=fake_resolver)
+
+        seen = []
+        ev = threading.Event()
+
+        def on_ready(action_id, answer_text):
+            seen.append((action_id, answer_text))
+            ev.set()
+
+        ctrl.ask_word_quick_action(
+            "street_vs_formal",
+            "tô",
+            "Tô indo.",
+            "pt",
+            on_ready=on_ready,
+            preceding_context=["Cadê você?"],
+        )
+        self.assertTrue(ev.wait(timeout=2.0))
+        self.assertEqual(seen, [("street_vs_formal", "Spoken: tô indo\nFormal: estou indo")])
+        fake_resolver.ask_quick_action.assert_called_once_with(
+            action_id="street_vs_formal",
+            clicked_form="tô",
+            source_sentence="Tô indo.",
+            src_lang="pt",
+            preceding_context=["Cadê você?"],
+        )
+
+        # Unconfigured resolver notifies callback with None
+        with patch.dict(os.environ, {}, clear=False):
+            os.environ.pop(DefinitionController.ENV_QWEN_URL, None)
+            offline_ctrl = DefinitionController(fake_defs, sense_resolver=None)
+        offline_seen = []
+        ev2 = threading.Event()
+        offline_ctrl.ask_word_quick_action(
+            "why_here",
+            "tô",
+            "Tô indo.",
+            "pt",
+            on_ready=lambda aid, ans: (offline_seen.append((aid, ans)), ev2.set()),
+        )
+        self.assertTrue(ev2.wait(timeout=2.0))
+        self.assertEqual(offline_seen, [("why_here", None)])
+
 
 if __name__ == "__main__":
     unittest.main()

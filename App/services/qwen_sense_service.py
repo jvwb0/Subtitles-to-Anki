@@ -32,15 +32,44 @@ _SYSTEM_PROMPT = (
     "You are a contemporary spoken Brazilian Portuguese linguistics assistant. "
     "Given a clicked word or expression, its exact subtitle sentence, and optional "
     "surrounding dialogue, return ONLY a compact JSON object with these exact keys:\n"
-    '  "contextual_meaning": concise natural English meaning in THIS scene (required),\n'
+    '  "contextual_meaning": strictly a concise 2-8 word English gloss of ONLY the '
+    "clicked target word or expression in THIS scene — NEVER translate or summarize "
+    "the whole sentence (required),\n"
     '  "canonical_form": lemma or fixed chunk (e.g. "dar mole", "estar"), or "",\n'
     '  "usage_note": brief 1-sentence note on nuance, register, slang, or tone, or "",\n'
     '  "learning_example_pt": one NEW everyday spoken Brazilian Portuguese example '
     "sentence DIFFERENT from the source sentence, or \"\",\n"
     '  "learning_example_en": natural English translation of learning_example_pt, or "".\n'
-    "Rules: Never rewrite or copy the source sentence into learning_example_pt. "
+    "Rules: contextual_meaning must be a 2-8 word gloss of ONLY the target word or "
+    "expression, never a translation or summary of the full sentence. "
+    "Never rewrite or copy the source sentence into learning_example_pt. "
     "Never invent IPA, region tags, or grammar if unsure — leave optional keys as \"\"."
 )
+
+_QUICK_ACTION_SYSTEM_PROMPT = (
+    "You are a concise contemporary spoken Brazilian Portuguese tutor for an English "
+    "speaker. Answer directly in plain text with no preamble, no markdown headers, and "
+    "no invented facts."
+)
+
+QUICK_ACTION_PROMPTS: dict[str, str] = {
+    "why_here": (
+        "Explain why this exact word or phrase is used here and its tone/nuance in "
+        "this exact scene. Maximum 2 short sentences."
+    ),
+    "street_vs_formal": (
+        "Compare the everyday spoken Brazilian Portuguese form with the neutral/formal "
+        "written equivalent. Maximum 2 short lines."
+    ),
+    "fresh_example": (
+        "Give ONE brand-new everyday spoken Brazilian Portuguese example sentence "
+        "DIFFERENT from the source sentence, followed by its natural English translation."
+    ),
+    "compare_synonyms": (
+        "Contrast 2-3 natural Brazilian Portuguese near-synonyms and when to pick each. "
+        "Maximum 2 short lines."
+    ),
+}
 
 
 class QwenSenseService(ISenseResolver):
@@ -49,6 +78,8 @@ class QwenSenseService(ISenseResolver):
     PROVIDER_ID = "qwen_llama_cpp"
     REQUEST_TIMEOUT_SEC = 5.0
     MAX_TOKENS = 220
+    QUICK_ACTION_MAX_TOKENS = 140
+    QUICK_ACTION_PROMPTS = QUICK_ACTION_PROMPTS
 
     def __init__(
         self,
@@ -134,6 +165,62 @@ class QwenSenseService(ISenseResolver):
         except sqlite3.Error:
             logger.exception("Could not save context resolution cache")
         return validated
+
+    def ask_quick_action(
+        self,
+        action_id: str,
+        clicked_form: str,
+        source_sentence: str,
+        src_lang: str,
+        preceding_context: list[str] | tuple[str, ...] = (),
+    ) -> str | None:
+        instruction = QUICK_ACTION_PROMPTS.get(action_id)
+        cleaned_word = (clicked_form or "").strip()
+        cleaned_sent = (source_sentence or "").strip()
+        if instruction is None or not cleaned_word:
+            return None
+
+        prec = [s.strip() for s in preceding_context if s and s.strip()]
+        parts = [f"Target item ({src_lang}): {cleaned_word}"]
+        if cleaned_sent:
+            parts.append(f"Source sentence: {cleaned_sent}")
+        if prec:
+            parts.append("Preceding dialogue:\n" + "\n".join(f"- {s}" for s in prec))
+        parts.append(f"Task: {instruction}")
+
+        payload = {
+            "model": self._model,
+            "messages": [
+                {"role": "system", "content": _QUICK_ACTION_SYSTEM_PROMPT},
+                {"role": "user", "content": "\n\n".join(parts)},
+            ],
+            "temperature": 0.15,
+            "max_tokens": self.QUICK_ACTION_MAX_TOKENS,
+            "cache_prompt": True,
+            "chat_template_kwargs": {"enable_thinking": False},
+        }
+        try:
+            resp = self._client.post(
+                f"{self._base_url}/v1/chat/completions",
+                json=payload,
+                timeout=self._timeout_sec,
+            )
+            resp.raise_for_status()
+            raw = resp.json()["choices"][0]["message"]["content"]
+        except Exception:
+            logger.warning(
+                "Qwen quick action %r failed for %r at %s",
+                action_id,
+                cleaned_word,
+                self._base_url,
+                exc_info=True,
+            )
+            return None
+
+        if not isinstance(raw, str):
+            return None
+        cleaned = _THINK_RE.sub("", raw).strip()
+        return cleaned or None
 
     def close(self):
         try:
