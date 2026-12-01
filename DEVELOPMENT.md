@@ -1,536 +1,349 @@
-# Subtitles-to-Anki Development Plan
-
-## Purpose
-
-This document is the source of truth for product direction and implementation decisions.
-It is intended for maintainers and coding agents. When code, tests, UI, or documentation
-conflict with this document, this document wins unless the owner explicitly approves a change.
-
-## Product Definition
-
-The first release is a **personal hybrid product**: it is both a bilingual subtitle viewer
-and a contextual language-learning tool. It is aimed primarily at the owner's use, with
-GitHub usability as a later requirement.
-
-The initial proof is not a public release or installer. It is a complete, stable experience
-for watching a film or series, understanding Brazilian Portuguese through an unobtrusive
-overlay, and choosing whether to create an existing BR:: Anki card.
-
-The target language is Brazilian Portuguese. The target UI language is English. Brazilian
-Portuguese should be presented as contemporary, spoken language, including slang,
-colloquialisms, regional usage, reductions, profanity, tone, and culture.
-
-## Core Product Promise
-
-> Watch in Brazilian Portuguese, understand the exact meaning of words and chunks in
-> context, and selectively preserve what is worth learning in Anki.
-
-The application does not exist to generate a large generic dictionary. It exists to make
-the gap between hearing Portuguese and learning Portuguese as small as possible.
-
-The primary target is the word or chunk the viewer selects. A sentence is supporting
-context, not the retrieval objective.
-
-## Experience Pillars
-
-1. **Bilingual subtitles remain primary**
-   - The target-language subtitle is visually dominant.
-   - The English line is supporting context.
-   - English and Portuguese may use a one-key or toolbar toggle.
-   - "Translating..." is acceptable while a complete-sentence translation is pending.
-   - Stale translations must never appear under a different or newer sentence.
-
-2. **Clicking a word explains it**
-   - Clicking or hovering a word must explain the item first.
-   - It must not automatically create an Anki card.
-   - The exact clicked form and the intended learning item may be different.
-
-3. **Context comes before memorization**
-   - General definitions are less important than the meaning of the item in this scene.
-   - The exact subtitle sentence and timestamp are retained for context.
-   - Source examples and learning examples are separate concepts.
-
-4. **Anki is focused, atomic, and existing-system-aware**
-   - Every card has one primary retrieval objective.
-   - The existing BR:: note types and fields are authoritative.
-   - The app recommends, previews, and allows confirmation before adding a card.
-   - Rich dictionary information must not become a giant generic card.
-
-5. **The interface stays out of the video**
-   - The overlay is floating, compact, rounded, dark, and slightly translucent.
-   - The subtitle remains unobtrusive while normal full-screen viewing continues.
-   - A hover card is the default interaction.
-   - Moving onto the card keeps it open.
-   - Moving away closes it unless it is pinned.
-   - An optional expanded study/dashboard mode may exist later.
-
-## Subtitle Dictionary
-
-The subtitle dictionary is a separate information layer from Anki.
-
-When a word or chunk is selected, the interface should initially show:
-
-- Clicked form
-- Lemma or canonical form
-- Part of speech or chunk type
-- Contextual English meaning
-- Short pronunciation/spoken-form information
-- Original subtitle sentence
-- Natural English interpretation
-- "More details"
-- "Add to Anki"
-
-Expanded details may include:
-
-- Other meanings relevant to the context
-- Morphology and conjugation information
-- Noun gender, article, and useful forms
-- Pronunciation and connected-speech reductions
-- Register and regional usage
-- Synonyms and meaningful contrasts
-- Antonyms only when useful
-- Collocations and common constructions
-- Idioms, profanity, culture, and context
-- Grammar in short contextual sections
-- New everyday Brazilian Portuguese examples
-
-The initial lookup must not automatically display a full conjugation table.
-
-Examples are classified as:
-
-- **Source example:** exact subtitle sentence, show, episode, and timestamp when available
-- **Learning example:** new natural Brazilian Portuguese and an English interpretation
-
-The source example is not automatically reused as an artificial learning example.
-
-## Expression and Chunk Recognition
-
-Fixed and meaningful chunks must be modeled as chunks, not as separate words with no
-relationship. Examples include dar mole, ter que, tava, and saudadade.
-
-Initial implementation should prioritize individual words. Basic multi-word selection may
-be added without implementing a full linguistic chunk engine in the first proof.
-
-Do not invent chunk data as a large generic word-by-word translation.
-
-## Recognition Strategy
-
-Recognition is the process of converting audio into accurate, clickable words.
-
-The first proof must benchmark candidate engines using the repository's existing real
-audio recordings and a full-session observation. Accuracy, speed, lag, pauses, word
-timing, language quality, CPU, GPU, RAM, and long-session stability all matter.
-
-### Candidate directions
-
-- Existing faster-whisper/VAD pipeline
-- Collabora WhisperLive
-- WhisperLiveKit
-- Windows Live Captions as a fallback or fast provider
-
-The default recognition provider must not be selected from repository popularity or
-dependency size alone.
-
-The implementation must use a provider abstraction so recognition providers can be
-switched without changing UI or card logic.
-
-The provider contract must preserve:
-
-- Partial and committed text
-- Clickable word text
-- Start/end timestamps where available
-- Confidence where available
-- Sentence or segment context
-- Provider identity
-- Session stability
-
-Whisper's English translation task must not be used for the bilingual subtitle path.
-
-## Translation Strategy
-
-The main subtitle translation must translate a complete finished sentence using its
-surrounding context. It must not be a word-by-word translation and must not use Whisper
-translation task mode.
-
-The first proof should benchmark existing provider quality and context handling:
-
-- Existing Google translation provider
-- DeepL API
-- LibreTranslate
-- A maintained local sentence model if it is genuinely lightweight enough
-
-The first provider is not final. Provider selection must follow real Portuguese-to-English
-quality measurements and usage cost.
-
-Translation services implement a common provider interface. The UI and cache depend on
-that interface, not on provider-specific behavior.
-
-## Translation Cache
-
-Exact and context-aware completed-sentence translations may be cached in SQLite.
-
-A cache entry must include enough provenance to remain understandable:
-
-- Source language
-- Target language
-- Source text
-- Translated text
-- Previous sentence context
-- Provider
-- Provider/model version if available
-- Timestamp
-- Optional source context or show identifier
-
-Caching must not slow subtitle rendering or block the GUI thread.
-
-The cache is only a sentence translation cache. It is not a substitute for a learner
-dictionary or a source for Anki morphology and sense data.
-
-## Full Dictionary Data
-
-The long-term dictionary source will be a context-aware Brazilian Portuguese learner
-resource, not the generic `senses[0]` result from the current online dictionary.
-
-A selected word should be resolved to:
-
-- Exact clicked form
-- Lemma
-- Conjugation or morphological identity
-- Part of speech
-- Contextual sense
-- Alternative senses
-- Register
-- Region
-- Gender/article where relevant
-- Spoken realization
-- Collocations
-- Relevant examples
-
-A local LLM or improved linguistic model may later assist sense selection and idiom
-understanding, but it remains optional and off the live ASR critical path.
-
-No provider may fabricate a lemma, tense, morphology, culture, or form. Unknown
-information must remain unknown or be marked as inferred.
-
-## Anki System
-
-The existing BR Language system specification is authoritative:
-
-`BR_Language_System_Specification_2026-09-20.pdf`
-
-The existing note types are:
-
-- `BR::Lexical`
-- `BR::Pattern`
-- `BR::Choice`
-- `BR::Morphology`
-- `BR::Grammar`
-- `BR::Listening`
-- `BR::Culture`
-
-The app must not replace these note types, add fields to them, or invent cards silently.
-It must use the existing field schemas and templates.
-
-### BR::Lexical
-
-The normal card for a noun, verb, adjective, adverb, chunk, idiom, slang, proverb,
-interjection, discourse marker, or fixed expression.
-
-Fields:
-
-- portuguese
-- meaning_en
-- production_cue
-- word_identity
-- lexical_pattern
-- morphology
-- literal_meaning
-- spoken_form
-- culture_context
-- example_pt
-- example_en
-- bridge_de
-- grammatical_identity
-- register
-- region
-- audio
-
-### Specialist Note Types
-
-- **BR::Pattern:** reusable constructions with slots
-- **BR::Choice:** contrasting Portuguese choices in a specific context
-- **BR::Morphology:** one exact form retrieval objective
-- **BR::Grammar:** reusable grammatical systems
-- **BR::Listening:** hearing and recognizing real spoken Portuguese
-- **BR::Culture:** culturally or historically significant knowledge
-
-The exact field contracts and template source remain in the PDF specification.
-
-## Card Creation Workflow
-
-Card creation is always user-confirmed in the first release:
-
-1. Identify the selected exact form.
-2. Identify the lemma, canonical item, chunk, or construction.
-3. Gather relevant linguistic information already available.
-4. Recommend the smallest appropriate existing BR:: note type.
-5. Recommend a default deck from the permanent deck structure.
-6. Populate relevant existing fields.
-7. Show an editable card preview.
-8. Allow the user to change the note type or learning objective.
-9. Check for duplicates.
-10. Export to Anki through AnkiConnect.
-
-Do not automatically generate additional cards for morphology, grammar, synonyms,
-or contrast unless the user explicitly requests or confirms them.
-
-## User Interface
-
-The visual reference for the first floating dictionary interaction is:
-
-`Portuguese Learning Overlay on Vale Tudo.png`
-
-The reference uses a dark, slightly translucent floating card over a video. It should
-be interpreted as an interaction reference, not as a replacement for the existing
-BR Anki card templates.
-
-### Viewing Experience
-
-- Full-screen video or application remains unobstructed.
-- The subtitle overlay is compact and stable.
-- Target-language text is visually dominant.
-- English appears below it when enabled.
-- The subtitle layout must not wobble on partial text updates.
-- Partial text should be visually distinguished if necessary, but final text remains
-  authoritative once committed.
-
-### Floating Dictionary Card
-
-- Rounded dark/translucent surface
-- Clear clicked-word heading
-- Lemma and contextual meaning
-- Compact grammatical metadata
-- Original or source sentence
-- English interpretation
-- Pronunciation action when available
-- Expandable details
-- Pin/add to Anki actions
-- Hover persistence when the cursor enters the card
-- Pinned state for longer study
-
-The basic card should prioritize essential information. Rich details are expandable.
-
-### Main Window
-
-The main application should be a small tray companion by default:
-
-- Target language
-- English-line toggle
-- Start/stop
-- Recognition mode or status
-- Optional study window
-- Settings
-- Deck and Anki status
-
-The technical model, GPU, WASAPI, and recording controls are advanced settings, not
-the primary workflow.
-
-### Expanded Study Window
-
-The later dashboard may show:
-
-- Session transcript
-- Recent lookup history
-- Selected word details
-- Learning example
-- Card preview
-- Deck and note status
-
-It must not replace the floating viewing experience.
-
-### Theme
-
-The app should follow a stable user-selected light/dark theme and optionally follow
-Windows. The first proof does not require a theme switcher to determine behavior.
-
-## Architecture
-
-The application remains MVC/OOP and follows the existing layer boundaries:
-
-- Models contain plain data only.
-- Views depend on the AppController facade.
-- Views never call ASR or provider implementations directly.
-- Controllers orchestrate services.
-- Services implement interfaces.
-- Background work never touches widgets.
-- Qt signals marshal callbacks to the GUI thread.
-
-## Provider Abstraction
-
-Create provider-level abstractions for recognition and translation:
-
-```text
-ICaptionSource
-  start
-  stop
-  partial callbacks
-  committed callbacks
-
-ITranslationProvider
-  translate(full_sentence, previous_context, source_lang, target_lang)
+# Subtitles-to-Anki — Development & Architecture Specification (Single Source of Truth)
+
+**Status:** Authoritative single source of truth for maintainers and coding agents (updated 2026-12-01).  
+**Target language (initial):** Contemporary spoken Brazilian Portuguese (São Paulo & Bahia priority lenses, general Brazil-wide coverage; English UI & interpretations; Spanish-ready architecture without claiming finished Spanish Anki schemas).  
+**Authority rule:** Everything an agent or contributor needs lives in this document. `DEVELOPMENT.md` is the single source of truth for product direction, architecture, hardware, UI, and engineering rules, with `BR_Language_v1.0_Canonical_Specification.md` as the frozen pedagogical/Anki reference consolidated in §7 (superseding the historical `BR_Language_System_Specification_2026-09-20.pdf`).
+
+---
+
+## 1. Core Product Vision & Engineering Philosophy
+
+Subtitles-to-Anki is a **personal hybrid product**: a bilingual live-subtitle viewer and a contextual Brazilian Portuguese learning tool for watching films/series on Windows via system audio (WASAPI loopback).
+
+> **Core promise:** Watch authentic spoken Brazilian Portuguese, understand the exact meaning of words and chunks in their scene, and selectively preserve what is worth learning in the existing `BR::` Anki system.
+
+> **BR Language v1.0 operating rule:** *Interpret the Portuguese first. Diagnose a specific learning need second. Make a card only when a fair and useful retrieval task exists.* ("Explain only" / no card is always a valid outcome.)
+
+### Non-Negotiable Engineering Principles
+1. **Zero dependency on paid/external APIs or subscriptions.** No DeepL, no cloud LLM APIs, no SaaS backends. Relying on DeepL is the easy/cheap way out; the core engineering point of this project is building a **self-hosted, context-aware local/home-server translation and linguistic system** that understands true scene context rather than word-for-word substitution. (Google Translate via `deep-translator` and `freedictionaryapi.com` remain only as legacy stopgaps until replaced.)
+2. **Interpret, do not translate.** Every English caption line must be a meaning-faithful interpretation of a *complete finished sentence* using rolling dialogue context—never word-by-word, never Whisper's `translate` task. Preserve slang, colloquialisms, connected-speech reductions, profanity, tone, sarcasm, and regional nuance without sanitizing.
+3. **Ultra-fast, RAM/bit-saving, smooth for a whole film.** No PyTorch, no Chromium/`QWebEngineView`, no heavy NLP frameworks that bloat RAM, no unbounded buffers or transcripts, no linear memory growth over 2–3 hours. Responsiveness matters: even 0.5 s of avoidable latency is significant.
+4. **Clean MVC + OOP architecture.** Strict layer boundaries, interfaces (`App/interfaces/`) for every provider so local and home-server backends swap cleanly, declarations/constants at the top, `snake_case`, strong logging (`get_logger(__name__)`).
+5. **No hallucinated linguistic facts.** Never fabricate lemmas, tenses, morphology, IPA, region tags, or cultural notes. Unknown data stays empty or explicitly marked `inferred=True`.
+
+---
+
+## 2. Hardware Split: Desktop + Home Server Laptop (Qwen)
+
+The architecture runs **standalone on the Windows desktop** and supports optional **distributed inference on the owner's private home server** behind identical provider interfaces.
+
+| Machine | Specs | Role in Subtitles-to-Anki |
+|---|---|---|
+| **Windows 11 Desktop** (primary) | Python 3.12 (`.venv`), RTX 4070 (verify active GPU; auto CPU fallback) | **Real-time critical path:** Qt Quick (QML) UI, WASAPI loopback capture, Silero VAD (ONNX, ~2 MB, <1 ms), `faster-whisper` ASR (CTranslate2), local SQLite Wiktextract + `br_spoken_lexicon` (<50 ms, 0 VRAM). |
+| **Home Server Laptop** (Acer Predator Helios 300 PH315-52) | Intel i7-9750H (6c/12t), **GTX 1660 Ti (6 GB VRAM, no Tensor Cores)**, 16 GB DDR4 RAM, NVMe + SSD + external HDDs | **Self-hosted AI & Linguistic Compute (Pillar II, after Pillar I Digital Library):** Runs **Qwen** (quantized GGUF via `llama.cpp` with kernel-level CUDA/CPU optimization) for context-aware sentence interpretation (Path 2) and deep contextual disambiguation / Anki drafting (Stage 3b), keeping desktop GPU/RAM free for video + live ASR. |
+
+### Hardware Efficiency Rules
+- **Respect the GTX 1660 Ti's 6 GB VRAM ceiling (no Tensor Cores):** Do **not** run heavy reasoning models (like DeepSeek-R1 distills that emit slow `<think>` chains) or try to co-load Whisper + large NMT + 8B LLM simultaneously on the 1660 Ti.
+- **Target Qwen setup for the Predator server:** A **non-reasoning multilingual Qwen instruct model** (e.g., **Qwen2.5-3B / Qwen3-4B with thinking disabled**, quantized GGUF `Q4_K_M` / `Q5_K_M`, ~2.2–3.0 GB VRAM) served via `llama.cpp` (`llama-server` OpenAI-compatible local HTTP endpoint) with KV-cache reuse / prompt prefix caching for rolling dialogue context.
+- **Standalone guarantee:** No interface may assume the home server is online. If unreachable, the desktop degrades gracefully to local providers without breaking live captions.
+### Predator Ubuntu Home-Server Setup Contract (For Server Setup Agent)
+When setting up **Pillar II (Language Intelligence)** on the Acer Predator Helios 300 (Ubuntu + NVIDIA CUDA + GTX 1660 Ti 6 GB VRAM):
+- **Service to run:** `llama-server` from [`ggml-org/llama.cpp`](https://github.com/ggml-org/llama.cpp) (Linux x64 CUDA build). Do **not** install PyTorch or heavy Python inference stacks on the server just for this.
+- **Model (fits comfortably in 6 GB VRAM):**
+  - Verified baseline: `Qwen/Qwen2.5-3B-Instruct-GGUF` (`qwen2.5-3b-instruct-q4_k_m.gguf`, **2.0 GB**).
+  - Optional quality upgrade to benchmark on the 1660 Ti: `Qwen3-4B-Q4_K_M.gguf` (~2.5 GB, thinking disabled) or `Qwen2.5-7B-Instruct-Q4_K_M.gguf` (~4.7 GB — verify VRAM headroom if Pillar I services share the GPU).
+- **Recommended `llama-server` launch command (systemd unit or Docker):**
+  ```bash
+  llama-server \
+    -m /path/to/qwen2.5-3b-instruct-q4_k_m.gguf \
+    --host 0.0.0.0 --port 8080 \
+    -ngl 99 -c 2048 -np 2 --cache-reuse 256
+  ```
+- **API contract expected by the Windows desktop client (`App/services/qwen_translation_service.py` & `qwen_sense_service.py`):**
+  - `GET /health` (or `GET /v1/models`) → HTTP 200 for live status indicator.
+  - `POST /v1/chat/completions` (OpenAI-compatible JSON) supporting `cache_prompt: true`, `response_format: {"type": "json_object"}`, and `chat_template_kwargs: {"enable_thinking": false}`.
+  - Open TCP port `8080` on LAN firewall (`ufw allow from <lan-subnet> to any port 8080 proto tcp`).
+- **Desktop verification commands once server is live:**
+  ```powershell
+  .\.venv\Scripts\python.exe tools\qwen_server.py status --url http://<predator-ip>:8080
+  .\.venv\Scripts\python.exe tools\qwen_server.py benchmark --url http://<predator-ip>:8080 --model qwen2.5-3b-instruct
+  ```
+  Then enter `http://<predator-ip>:8080` in **Settings → Self-Hosted Qwen Server → Apply & Connect** (or set `SUBTITLES_QWEN_URL`).
+
+### Local Desktop `data/` Layout (Git-Ignored, Reproducible)
+- `data/wiktextract_pt.db` (270.6 MB, 446,957 entries, 1,039,301 inflection links) — rebuild via `.\.venv\Scripts\python.exe tools\build_wiktextract_db.py --download`.
+- `data/llama/llama-server.exe` (`llama.cpp` Windows x64 CUDA 12.4 + `cudart`).
+- `data/models/qwen2.5-3b-instruct-q4_k_m.gguf` (2.0 GB).
+- Local desktop run: `.\.venv\Scripts\python.exe tools\qwen_server.py start` (auto-detects `data/llama/` and `data/models/`).
+
+---
+
+## 3. Four-Path Real-Time Architecture
+
+Live subtitles tolerate at most ~500 ms of avoidable delay. Deep linguistic analysis and Anki preparation must never share a queue or thread with live ASR.
+
+```mermaid
+flowchart TB
+    A[WASAPI Loopback Audio] --> P1
+
+    subgraph P1 [Path 1: Critical Path — Live ASR on Desktop]
+        ASR[ICaptionSource\nSilero VAD ONNX + faster-whisper CTranslate2] --> CB[CaptionBuilder\nDisplayCaption <= 2x42 chars]
+        ASR --> RB[RollingContextBuffer\nAudioSegment / TranscriptSegment / LinguisticSentence]
+    end
+
+    CB --> OVL[SubtitleBar.qml\nQt Quick GPU Overlay]
+    RB --> P2
+    RB --> P3
+
+    subgraph P2 [Path 2: Fast Contextual Path — Self-Hosted Interpretation]
+        TR[IContextTranslationProvider\nQwen llama.cpp on Server / Local CTranslate2 NMT] --> TC[(Context Translation Cache)]
+    end
+
+    TR -->|sentence_id + revision| OVL
+
+    subgraph P3 [Path 3: Intelligence Path — Two-Stage Linguistic Analysis]
+        S3A[Stage 3a: Fast Deterministic <50ms\nWiktextract SQLite + BrSpokenLexicon + MWE]
+        S3B[Stage 3b: Async Deep Context\nQwen GGUF on Predator Server / Local]
+        VAL[Structured Validator\nNo-Hallucination Gate]
+        S3A --> VAL
+        S3B --> VAL
+    end
+
+    VAL -->|request_id + progressive update| CARD[WordCardWindow.qml]
+    VAL --> KR[(SQLite Cache & User Corrections)]
+
+    subgraph P4 [Path 4: Learning Path — BR Language v1.0 Anki]
+        REC[Two-Pass Recommender\nPass A Interpret -> Pass B Diagnose Need]
+        DUP[Duplicate Checker\nAnkiConnect findNotes]
+        PRV[Editable Card Preview\nUser Confirmation]
+        EXP[IBrAnkiGateway\nAnkiConnect Export]
+        REC --> DUP --> PRV --> EXP
+    end
+
+    VAL --> REC
 ```
 
-Recognition implementations may include:
+### Path Budgets & Isolation Rules
+1. **Path 1 (Critical — Live ASR, Desktop):** Dedicated audio capture + transcription threads. Never waits on translation, dictionary, LLM, or Anki. Target: **< 0.7–1.0 s** mean speech-to-display latency; bounded RAM over 60+ minutes.
+2. **Path 2 (Fast Contextual — Sentence Interpretation):** Triggered on completed `LinguisticSentence` with `RollingContextBuffer` context. Bounded queue (depth 1–2); newer sentences supersede stale pending requests. Target: **< 500–800 ms**.
+   - **Benchmark direction (100% self-hosted):** Benchmark **Qwen (3B–4B GGUF via `llama.cpp` with short context prompt & prefix caching)** vs. **CTranslate2 INT8 Opus-MT/MarianMT** (~150–250 MB RAM, CPU) on real colloquial Brazilian Portuguese dialogue (slang, reductions, multi-sentence context). **No DeepL or paid APIs.**
+3. **Path 3 (Intelligence — Two-Stage Progressive Hover/Click Analysis):**
+   - **Stage 3a (Fast deterministic, target < 50–100 ms, 0 VRAM):** Local indexed **Wiktextract SQLite** (lemmas, inflections, attested senses, MWEs) + curated **`br_spoken_lexicon`** (`tava`, `tô`, `pra`, `cê`, `né`, `dar mole`, `tô nem aí`). Delivered immediately to `WordCardWindow.qml`.
+     - **RAM discipline:** **Do NOT use Stanza** (pulls in PyTorch, violating the no-torch rule) and **do NOT load spaCy `pt_core_news_lg`** (~700 MB–1.2 GB RAM). Rely on Wiktextract inflection tables + `br_spoken_lexicon` (< 15 MB RAM); only consider `spacy` `pt_core_news_sm` (~100 MB RAM) if dependency parsing proves necessary in benchmarks.
+   - **Stage 3b (Deep contextual, async, on-demand — Qwen on Predator server / local):** Triggered on hover/click (cancellable immediately if pointer moves). Strictly scoped to what deterministic lookup cannot solve:
+     - Contextual sense disambiguation (`manga` = mango vs. sleeve; `fui` = `ser` vs. `ir`)
+     - Idiomatic / pragmatic meaning, register, sarcasm, and tone (`pode deixar`, `pois é`)
+     - Generating 1 fresh everyday BR-PT learning example distinct from `source_sentence`
+     - Recommending `BR::*` note type + fair `production_cue` (when the user requests Anki drafting)
+4. **Path 4 (Learning — BR Anki):** Explicitly user-initiated ("Add to Anki"). Never blocks Paths 1–3; never auto-creates cards without editable preview and confirmation.
 
-- Existing faster-whisper/VAD pipeline
-- WhisperLive
-- WhisperLiveKit
-- Windows Live Captions
+---
 
-Translation implementations may include:
+## 4. UI Architecture (Qt Quick / QML — Three Surfaces)
 
-- DeepL
-- LibreTranslate
-- Existing Google provider
-- Local sentence model
+**Current & target UI stack:** Python 3.12 + **PySide6 Qt Quick (QML)** (`App/views/qml/`: `MainWindow.qml`, `SubtitleBar.qml`, `WordCardWindow.qml`, `Theme.qml`, `StyledComboBox.qml`, `ToggleSwitch.qml`) bridged to Python via `QObject` properties/signals/slots.
+- **Keep Qt Quick (QML).** It is GPU-composited and uses **~40–80 MB RAM**. **Do NOT migrate to `QWebEngineView` (Chromium, 250–500+ MB RAM), Electron, or Tkinter.**
+- Visual reference for the floating learner card: `Portuguese Learning Overlay on Vale Tudo.png` (dark, rounded, subtly translucent card over video).
 
-No service may be imported directly by a view.
+### Three Surfaces (Do Not Cram Into One Dashboard)
+1. **Watch / Tray Companion (`MainWindow.qml`):** Minimal primary screen—language, English-line toggle, Start/Stop listening, status (distinguishing model loading vs. active listening vs. errors), Anki status, `Preview overlay`, access to Session and Settings. Keep GPU/VRAM/VAD/recording/server controls tucked in Settings.
+2. **Floating Subtitle Overlay (`SubtitleBar.qml`) — Highest UX Priority:**
+   - Fixed-geometry, frameless, always-on-top, transparent window at bottom-center; **never resizes or wobbles** on partial updates or card hover.
+   - Target language visually dominant (up to 2 lines × ~42 chars; split on punctuation, >1.2 s gap, or size; hold `max(1.5 s, 0.05 s/char)`).
+   - English line subordinate, only shown for the matching `sentence_id`/`revision`; `"Translating…"` while pending; cleared immediately when stale; late arrivals discarded.
+   - Partial text shown promptly and subtly distinguished; committed text authoritative.
+3. **Floating Contextual Learner Card (`WordCardWindow.qml`) & Optional Session/Study View:**
+   - Separate transparent window positioned above the hovered/clicked word with smooth GPU fade/slide animations.
+   - **Hover persistence:** Stays open when moving cursor from word into card; closes on leave unless **Pinned**. Clicking/pinning freezes context even as live subtitles advance.
+   - **Progressive rendering:** Displays `stage="fast"` immediately (clicked form, lemma/chunk badge, attested meaning, source sentence), then updates seamlessly when `stage="enriched"` arrives for the matching `request_id`.
+   - **Compact card priority:** (1) Exact clicked form or highlighted chunk (`tô a fim de`), (2) Scene-accurate English meaning, (3) Lemma/POS/concise morphology, (4) Single-line primary BR-PT IPA + register/region/spoken-form note only when meaningful, (5) Exact verbatim source sentence + natural English interpretation, (6) Actions: `More details` (bounded scrollable), `Pin`, `Add to Anki`.
+   - **Data-driven sections:** Hide empty fields; never dump a full conjugation table by default; never fabricate values.
+   - **Session view:** Bounded/virtualized transcript (capped at 20,000 chars), recent lookup history, card preview. Clearing display must never silently delete WAV recordings or Anki notes.
 
-## Word and Session Models
+### Qt / PySide6 Rules & Pitfalls
+- **Threading:** Background threads **never** touch UI/QML objects. Marshal all callbacks to the GUI thread via Qt `Signal`s, and verify `sentence_id`/`revision`/`request_id` on the GUI thread before rendering.
+- **MVC boundaries:** Views talk **only** to `AppController`. Views never import services for behavior (display helpers like `pick_forms` are the sole tolerated exception). Models contain zero Qt or I/O.
+- **QWidget dialogs (e.g., `deck_picker.py`):** Keep `setStyle("Fusion")` (native Windows ignores QSS), use `Theme.font_css(...)` in widget QSS, never set `background` on blanket `QWidget`, and use `Theme.rgba(hex, alpha)` (no 8-digit hex in QSS).
+- **WinAPI (`native_effects.py`):** Declare `argtypes`/`restype` and check return codes.
 
-Words should remain data objects rather than UI labels.
+---
 
-The minimum `Word` contract should include:
+## 5. Context Reconstruction, Data Models & Provider Interfaces
 
-- Exact text
-- Sentence membership
-- Absolute start/end time where available
-- Confidence
-- Partial/confirmed/revised state
-- Clicked span or chunk span
-- Lemma or learning item after lookup
-- Contextual meaning
-- Detailed lookup result
-- Source provenance
+### Five Separated Entities
+| Entity | Purpose | Lifecycle |
+|---|---|---|
+| `AudioSegment` | 16 kHz mono PCM slice with absolute `start_sec`/`end_sec` | Capped ring buffer in memory |
+| `TranscriptSegment` | Raw ASR emission (partial or committed) with `Word` tokens, timestamps, confidence, `revision` | Appended to rolling buffer; partials overwritten |
+| `LinguisticSentence` | Reconstructed conversational sentence across pauses/ASR splits | Stored in `RollingContextBuffer` (default 20–50 sentences, max 200); survives overlay expiry |
+| `DisplayCaption` | Visual 1–2 line chunk (~42 chars/line) for `SubtitleBar.qml` | Ephemeral; paced for reading |
+| `LearningObject` | Canonical reusable linguistic unit (word, chunk, construction) | Persistent in SQLite when saved/referenced |
 
-Sentence data should include:
+### Rolling Context Buffer (`ContextWindowConfig` — `App/services/context_buffer.py`)
+- Decoupled from `SubtitleOverlay` so sentences leaving the screen retain context for translation and hover lookups.
+- Configurable window: `preceding_sentences = 3` (adjustable 1–10), `following_sentences = 1` (when available), `max_context_chars = 1200`, `max_buffer_sentences = 200`.
+- Immutable correlation IDs on all async requests: `session_id`, monotonic `sentence_id`, `revision`, and per-hover `request_id`.
 
-- Full source sentence
-- English translation
-- Previous sentence context
-- Partial/committed state
-- Start/end timestamps
-- Source show/session metadata
+### Core Data Models (`App/models/linguistic.py`, `App/models/br_anki_schema.py`, `App/models/word.py`)
+- **`FieldProvenance`:** `source`, `confidence`, `inferred: bool`.
+- **`Encounter`:** Verbatim `source_sentence`, `source_translation`, `clicked_text`, `clicked_span`, `resolved_span` (may expand to MWE chunk), `preceding_context`, `following_context`, timestamps, optional `media_source` (never fabricated).
+- **`ContextualResolution`:** `request_id`, `stage` (`"fast"` | `"enriched"` | `"error"`), surface vs. canonical (`clicked_form`, `canonical_form`, `lemma`, `detected_chunk`, `grammatical_construction`, `part_of_speech`, `grammatical_identity`), contextual meaning (`contextual_meaning`, `literal_meaning`, `alternative_meanings`, `usage_note`), BR-PT metadata (`morphology`, `spoken_form`, `pronunciation`, `register`, `region`, `culture_context`), relations (`collocations`, `synonyms`, `antonyms`, `grammar_note`), strictly separated `source_sentence` vs. `learning_examples`, `existing_anki_note_ids`, `provenance`, `warnings`.
+- **`LearningRecommendation` & `AnkiDraftNote`:** Recommended `BR::*` note type, permanent deck, `target_item`, `rationale`, `fields` (strictly matching frozen schema), `tags`, `duplicate_note_ids`.
 
-## Roadmap
+### Provider Interfaces (`App/interfaces/`)
+| Interface | Responsibility | Local / Server Implementations |
+|---|---|---|
+| `ICaptionSource` | Streaming audio → partial & committed words | `LocalVadWhisperSource` (wraps `VadTranscriber`), future `WhisperLiveSource` / `RemoteAsrSource` |
+| `IContextTranslationProvider` | Context-aware sentence interpretation | `QwenTranslationProvider` (`llama.cpp` on Predator server or local), `LocalCTranslate2NmtProvider` (Opus-MT), `GoogleFallbackProvider` (legacy stopgap) |
+| `ILexicalResource` | Offline structured lexicon, inflections, MWEs, BR reductions | `WiktextractSqliteResource` + `BrSpokenLexicon`, `FreeDictionaryFallback` (legacy stopgap) |
+| `ISenseResolver` | Contextual disambiguation, idiom/tone nuance, learning examples, BR card drafting | `RuleBasedSenseResolver` (lightweight offline), `QwenSenseResolver` (`llama.cpp` on Predator server or local) |
+| `IBrAnkiGateway` | Verify live `BR::*` models/fields, duplicate check, export confirmed `AnkiDraftNote` | `AnkiConnectGateway` (`anki_service.py`) |
+| `IKnowledgeRepository` | Context-sensitive SQLite cache & user corrections | `SqliteKnowledgeRepository` (`word_cache.db`, WAL mode) |
 
-### Phase 1: Specification and baseline
+---
 
-- Preserve this document as the product source of truth.
-- Extract the exact Anki schemas and templates already defined in the BR specification.
-- Confirm that no existing templates or fields need silent modification.
-- Capture baseline results on the existing real WAV recordings.
+## 6. Validation Gate & Lean SQLite Persistence
 
-### Phase 2: ASR integration proof
+### Anti-Hallucination Gate (Deterministic Validator before UI / Anki)
+1. **No fabricated metadata:** Unattested `region`, `tense`, `pronunciation`, `culture_context`, `literal_meaning`, `bridge_de` stay `None`/empty.
+2. **Verbatim source preservation:** Enrichment/LLM layers may **never** rewrite `source_sentence`.
+3. **Separate examples:** `learning_examples` must differ from `source_sentence` (normalized); if none is available, leave `example_pt`/`example_en` empty for user editing.
+4. **Schema & tag hygiene:** `AnkiDraftNote.fields` keys must be a strict subset of live AnkiConnect `modelFieldNames`; tags must match `^[a-z0-9_]+(::[a-z0-9_]+)+$` within approved namespaces (§7.4).
 
-- Integrate one mature streaming ASR provider behind `ICaptionSource`.
-- Feed the existing WASAPI/16 kHz audio pipeline into it.
-- Map partial and committed callbacks into existing words and sentences.
-- Benchmark delay, stability, accuracy, CPU, GPU, RAM, and long-session behavior.
-- Compare against the existing pipeline and candidate providers.
-- Keep word timestamps and context intact.
+### SQLite Cache (`word_cache.db`, WAL mode)
+Separate static lexical facts from context-dependent interpretations—never cache translations by isolated word alone:
+- `context_translations`: keyed by `(src_lang, tgt_lang, source_hash, context_hash, provider, model_version)`
+- `context_resolutions`: keyed by `(src_lang, tgt_lang, clicked_form, sentence_hash, context_hash, provider, resource_version)`
+- `user_corrections`: user-confirmed overrides (always take precedence)
+- Keep learner state lightweight per BR Language v1.0: **do not** build an invented proficiency score, CEFR tracker, or exhaustive per-word mastery database.
 
-### Phase 3: Bilingual sentence rendering
+---
 
-- Display stable target-language captions.
-- Add English as a toggleable second line.
-- Translate only complete finished sentences.
-- Carry previous 1-2 sentence context into provider requests.
-- Add provider and translation caching.
-- Drop stale callbacks after the visible sentence changes.
+## 7. Authoritative BR Language v1.0 Anki System
 
-### Phase 4: Floating dictionary
+*Consolidated from `BR_Language_v1.0_Canonical_Specification.md` (FINAL v1.0, 2026-10-25), which supersedes the older September 2026 PDF on all design and pedagogical rules.*
 
-- Replace the generic hover card with the new compact contextual card.
-- Resolve exact forms and lemmas.
-- Build part-of-speech, morphology, register, region, and spoken-form sections.
-- Keep rich details expandable.
-- Support hover persistence and pinning.
-- Add exact source-sentence context.
+### 7.1 Two-Pass Selection Procedure
+1. **Pass A — Interpret the Portuguese:** Identify the meaningful unit (single word, fixed chunk, discourse marker, or productive construction), contextual sense, register, and spoken behavior. *Do not select a card merely because a word was clicked.*
+2. **Pass B — Diagnose the unresolved learning need:** Is retrieval practice actually worth the spaced-repetition debt? **"Explain only" (no card) is a valid default.** Never auto-create cards or auto-generate extra morphology/choice/grammar siblings unless the user explicitly opts in.
+3. **One review = one primary, gradeable task.** Store rich supporting fields if helpful; test one narrow objective.
 
-### Phase 5: BR Anki integration
+### 7.2 `BR::Lexical` vs. `BR::Pattern` Boundary (Frozen v1.0)
+- **`BR::Lexical`:** Conventional words, fixed idioms, conversational formulas, and discourse chunks learned as a whole—**even if their verb inflects or takes ordinary complements** (e.g., *pagar mico*, *dar certo*, *deixa eu ver*, *tipo assim*, *mandar bem*, *o jeito*).
+- **`BR::Pattern`:** Generalizable **slot relationships / reusable frames** applied across many different fillers (e.g., *ter que + infinitive*, *precisar de + noun*, *acabar de + infinitive*, *ficar + adjective*).
+- Surface similarity is not identity (e.g., *é que* has distinct discourse vs. structural uses; do not deduplicate on spelling alone).
 
-- Read existing Anki note types and fields through AnkiConnect.
-- Recommend note type and deck by learning objective.
-- Produce editable field previews.
-- Reuse existing templates rather than defining new cards in Python.
-- Check duplicate notes.
-- Export only after confirmation.
+### 7.3 Seven Frozen Note Types & Exact Ordered Field Contracts
+Field spelling and order are frozen. Never silently rename fields, add new note families, or auto-create the legacy `"Subtitles to Anki"` note type.
 
-### Phase 6: UI revamp
+| Note Type | Templates | Default Deck | Exact Ordered Fields |
+|---|---|---|---|
+| **`BR::Lexical`** (16) | Recognition; conditional Production | `01 Nouns` … `07 Interjections & Discourse` | `portuguese`, `meaning_en`, `production_cue`, `word_identity`, `lexical_pattern`, `morphology`, `literal_meaning`, `spoken_form`, `culture_context`, `example_pt`, `example_en`, `bridge_de`, `grammatical_identity`, `register`, `region`, `audio` |
+| **`BR::Pattern`** (13) | Recognition; conditional Production | `08 Grammar & Patterns` | `prompt`, `pattern`, `meaning_en`, `usage_note`, `literal_meaning`, `spoken_form`, `culture_context`, `example_pt`, `example_en`, `bridge_de`, `register`, `region`, `audio` |
+| **`BR::Choice`** (14) | Choice | Relevant lexical deck or `08` | `prompt`, `options`, `answer`, `meaning_en`, `decision_rule`, `contrast_note`, `spoken_form`, `culture_context`, `example_pt`, `example_en`, `bridge_de`, `register`, `region`, `audio` |
+| **`BR::Morphology`** (15) | Morphology | `08 Grammar & Patterns` | `lemma`, `prompt`, `answer`, `meaning_en`, `form_label`, `morphology_rule`, `irregularity_note`, `spoken_form`, `culture_context`, `example_pt`, `example_en`, `bridge_de`, `register`, `region`, `audio` |
+| **`BR::Grammar`** (14) | Grammar | `08 Grammar & Patterns` | `topic`, `prompt`, `answer`, `rule`, `why`, `contrast_note`, `spoken_usage`, `culture_context`, `example_pt`, `example_en`, `bridge_de`, `register`, `region`, `audio` |
+| **`BR::Listening`** (14) | Listening | `09 Listening` | `audio`, `transcript_pt`, `meaning_en`, `listening_cue`, `spoken_form`, `reduction_note`, `word_identity`, `culture_context`, `example_pt`, `example_en`, `bridge_de`, `register`, `region`, `source` |
+| **`BR::Culture`** (13) | Culture | `10 Culture & Context` | `topic`, `prompt`, `answer`, `context`, `why_it_matters`, `language_link`, `region`, `period`, `example_pt`, `example_en`, `source`, `image`, `audio` |
 
-- Replace the technical control panel with a tray companion.
-- Apply a deliberate dark/translucent overlay design.
-- Add a compact settings screen.
-- Add a focused session/study window behind the overlay.
-- Preserve system theme behavior and Windows-native light/dark compatibility.
-- Remove the RAM label and model/recording controls from the default UI.
+**Permanent Deck Hierarchy (`BR Portuguese::`):**
+`01 Nouns`, `02 Verbs`, `03 Adjectives`, `04 Adverbs`, `05 Chunks & Expressions`, `06 Pronouns & Function Words`, `07 Interjections & Discourse`, `08 Grammar & Patterns`, `09 Listening`, `10 Culture & Context`.
 
-### Phase 7: Stability and proof
+### 7.4 Production Eligibility Gate, Taxonomy & Tags
+- **Production gate (for all new notes):** A Production card is enabled **only** with a specific, fair, contextual `production_cue` (Lexical) or `prompt` (Pattern) that singles out the target without leaking it. A blank cue must **not** fall back to bare `meaning_en` on new notes.
+- **Controlled taxonomy (`taxonomy::` — 0 to 2 tags max, never triggers cards):**
+  - Noun: `foundation`, `distinction`, `abstract`, `lexical_pattern`
+  - Verb: `simple_action`, `structural`, `high_range`, `irregular`, `support`, `idiomatic`
+  - Chunk: `conversational`, `pragmatic`, `idiomatic`, `productive_frame`, `social_formula`
+- **Allowed sparse tag namespaces (`dimension::value`, lowercase `snake_case`):** `pos::`, `taxonomy::`, `register::` (`neutral`/`informal`/`slang`/`formal`), `vulgarity::` (`strong`), `region::` (`bahia`/`northeast`/`sao_paulo` — only when materially regional), `spoken::` (`core`), `theme::`, `source::`, `culture::`, `grammar::`. Never emit routine tags for note type, status, CEFR, difficulty, or encounter counts. Display fields (`grammatical_identity`, `register`, `region`) stay human-readable.
+- **Non-destructive live-collection policy:** On AnkiConnect startup, verify `modelNames`, `modelFieldNames`, and `deckNames`. Warn and block silent fallback if a `BR::*` model is missing. Never mutate live templates, bulk-reclassify existing `BR::Pattern` notes, or bulk-rewrite legacy tags without explicit backup and owner approval. Always run `findNotes` duplicate checks and show an editable preview before `addNote`.
 
-- Run a 60-minute session.
-- Verify memory and CPU stability.
-- Verify partial-to-final transitions.
-- Verify stale translation removal.
-- Verify hover/pinned card behavior.
-- Verify duplicate Anki detection.
-- Verify exact source context and card preview.
+---
 
-## Non-Goals for the First Proof
+## 8. Current Codebase State, Commands & Known Issues
 
-- A public installer
-- A subscription or SaaS backend
-- Training or fine-tuning an LLM
-- Automatic card generation
-- Automatic morphology-card generation
-- Giant conjugation tables
-- Google as the long-term canonical translation authority
-- Replacing the existing BR Anki templates
-- Rebuilding Windows Live Captions
-- Adding a user marketplace or custom decks
-- Microphone recording as the primary source
-- Offline/local translation unless it wins measured benchmarks
+### Module Map (`App/`)
+- `main.py` — Entry point, rotating file logging (`logs/app.log`), `faulthandler` (`logs/faulthandler.log`), Qt application, QML `MainWindow`.
+- `models/` — `word.py`, `config.py`, `reference_data.py`, `linguistic.py`, `br_anki_schema.py`.
+- `interfaces/` — `transcription_engine.py`, `audio_recorder.py`, `voice_activity_detector.py`, `anki_gateway.py`, `definition_provider.py`, `translation_provider.py`, `cache_repository.py`.
+- `services/` — `audio_capture_live.py`, `audio_conversion.py`, `audio_device_service.py`, `vad_service.py` (Silero ONNX), `whisper_service.py` (`faster-whisper` + hallucination guards), `vad_transcriber.py`, `segment_splitter.py`, `partial_stabilizer.py`, `caption_builder.py`, `context_buffer.py`, `br_spoken_lexicon.py`, `recording_store.py`, `definition_service.py`, `translation_service.py`, `cache_service.py`, `anki_service.py`, `anki_note_template.py`.
+- `controllers/` — `app_controller.py` (facade), `transcription_controller.py`, `translation_controller.py`, `definition_controller.py`, `anki_controller.py`.
+- `views/` — `main_window.py`, `subtitle_overlay.py`, `deck_picker.py`, `theme.py`, `native_effects.py`, and `qml/` (`MainWindow.qml`, `SubtitleBar.qml`, `WordCardWindow.qml`, `Theme.qml`, `StyledComboBox.qml`, `ToggleSwitch.qml`).
+- `utils/` — `app_logger.py`, `text_utils.py`.
 
-## Verification Gates
+### Run, Test & Replay Commands (PowerShell — never chain with `&&`)
+```powershell
+# Run the app (imports are relative to App/)
+Set-Location App; ..\.venv\Scripts\python.exe main.py
 
-No phase is complete until:
+# Run automated unit tests (80/80 passing as of 2026-12-01)
+.\.venv\Scripts\python.exe -m unittest discover -s tests
 
-1. The smallest targeted test suite passes.
-2. A real WAV or real viewing session confirms the behavior.
-3. The UI is visually reviewed.
-4. Memory and thread cleanup are verified.
-5. Stale callbacks and duplicate text are checked.
-6. The behavior is documented and agents can reproduce it.
+# Replay a recorded WAV through the real VAD+Whisper pipeline
+.\.venv\Scripts\python.exe tools\replay_wav.py recordings\0001_2026-10-25_2142_small_pt_gpu.wav --model small --lang pt
+```
 
-## Agent Operating Rules
+### Key Tuning Constants
+- Audio buffer cap: `MAX_BUFFER_SECONDS = 300` (`audio_capture_live.py`, deque + monotonic `total_chunks` cursor).
+- VAD / segmentation: `SPEECH_THRESHOLD = 0.5`, `PAUSE_FRAMES = 10` (~320 ms; `5` / ~160 ms after 4 s), `MAX_SPEECH_SEC = 8.0` (split via `SegmentSplitter`), `CONTEXT_PROMPT_CHARS = 150`, partial inference every `0.6 s`.
+- Captions: `MAX_CHARS_PER_LINE = 42`, `MAX_LINES = 2`, `GAP_NEW_CAPTION_SEC = 1.2`, hold `max(1.5 s, 0.05 s/char)`, `MAX_TRANSCRIPT_CHARS = 20_000`.
 
-- Read this document before changing product, UI, ASR, translation, or Anki behavior.
-- Do not silently change recognition or translation providers.
-- Do not alter BR:: fields or templates without explicit review.
-- Do not add large generic card fields or invent note types.
-- Do not expose implementation settings on the primary screen.
-- Do not use direct service imports in views.
-- Do not touch widgets from background threads.
-- Use Qt signals to move callbacks to the GUI thread.
-- Cache translations and learner data in the existing repository conventions.
-- Keep source examples and learning examples separate.
-- Preserve existing behavior unless the change is explicitly approved.
-- Prefer a thin adapter around a maintained library over reimplementing streaming logic.
-- Record benchmark results rather than claiming quality from a repository description.
+### Known Issues & Efficiency Cleanups Pending
+1. **Unexplained native crash (historical):** App once exited with code 1 and no Python traceback; if it recurs, inspect `logs/faulthandler.log` first, then `logs/app.log`.
+2. **Unverified:** 60-minute continuous film soak test (RAM, CPU, GPU thermals, WER against ground truth) has not yet been run.
+3. **Legacy debt:** `Word.startTime`/`endTime` camelCase; `requests` unpinned in `requirements.txt`; loose root files (`live.wav`, personal `.wav`, `.claude/`) must not be deleted without asking.
 
-## Design Reference
+---
 
-- Visual overlay: `Portuguese Learning Overlay on Vale Tudo.png`
-- BR Anki architecture: `BR_Language_System_Specification_2026-09-20.pdf`
-- Existing project context: `PROJECT_CONTEXT.md`
-- Existing agent rules: `AGENTS.md`
+## 9. Roadmap & Current Status (Updated 2026-12-01)
+
+### Phase 1: Specification & Baseline — Done
+- [x] Consolidate product, architecture, hardware/Qwen strategy, QML UI, and BR Language v1.0 Anki rules into `DEVELOPMENT.md` as the single source of truth.
+- [x] Freeze all 7 `BR::*` note types, exact ordered fields, permanent decks (`BR Portuguese::01..10`), controlled tag validator, and recommender in `App/models/br_anki_schema.py`.
+- [x] Capture repeatable baseline ASR metrics on `recordings/0001_...wav` (99 s) and `recordings/0002_...wav` (38 s).
+
+### Phase 2: ASR Efficiency & Provider Proof — Local Efficiency Pass Done (streaming ASR benchmark optional)
+- [x] **Benchmarked double-VAD (`vad_filter=True` vs `False` in `WhisperService`):** Kept `vad_filter=True` — measured ~17% **faster** on `0001` (`229 ms` vs `276 ms` mean) because faster-whisper's internal VAD trims silent padding (`CONTEXT_SEC` + pause tails).
+- [x] **Greedy live partials (`beam_size=1, best_of=1`) + full-beam finals (`beam_size=5, best_of=2`):** Added `fast: bool` to `ITranscriptionEngine.transcribe` and wired `VadTranscriber._transcribe_partial` to use `fast=True` with identical final transcripts.
+- [x] **16 kHz mono ring buffer on ingest + O(k) deque tail slicing:** `AudioCaptureLive` downsamples 48 kHz stereo → 16 kHz mono int16 on ingest via zero-drift block averaging (`AudioConverter.pcm_chunk_to_mono_16k_int16`) and slices tails in O(k) via `itertools.islice(reversed(...))`. Measured on `0001` (99 s): audio buffer RAM **6.0× smaller** (`18.13 → 3.02 MB`; `57.6 → 9.6 MB` at 5-min cap), non-Whisper CPU overhead **2.0× faster** (`1187 → 594 ms`), total Whisper compute **29% faster** (`33.96 → 24.12 s`, mean `235.8 → 166.3 ms`).
+- [x] Replaced stray `print()` calls in `whisper_service.py`, `vad_service.py`, and `audio_capture_live.py` with `get_logger(__name__)` (eliminating Windows `cp1252` `UnicodeEncodeError`).
+- [ ] Optional: benchmark candidate streaming ASR (e.g., WhisperLive behind `ICaptionSource`) against `VadTranscriber` if needed.
+
+### Phase 3: Bilingual Contextual Interpretation (Self-Hosted) — Core Wiring Done (live Qwen benchmark pending)
+- [x] Stable bottom-anchored target-language captions with toggleable English line (`SubtitleBar.qml` + `EN` toggle synced with companion window and tray).
+- [x] Thread-safe configurable `RollingContextBuffer` (`App/services/context_buffer.py`) wired into `TranslationController` → `AppController` → `MainWindow` with `(sentence_id, revision)` stale-callback rejection.
+- [x] Context-sensitive SQLite translation cache (`context_translations` table in `App/services/cache_service.py`) keyed by `(source_lang, target_lang, source_hash, context_hash, provider, model_version)`.
+- [x] Self-hosted Qwen `llama.cpp` adapter (`App/services/qwen_translation_service.py`) with KV-cache prefix reuse (`cache_prompt: true`), thinking disabled, rolling context prompt, and graceful fallback when offline (configured via `SUBTITLES_QWEN_URL` / `SUBTITLES_QWEN_MODEL` or `configure_qwen_translation`).
+- [x] **Live Qwen2.5-3B-Instruct Q4_K_M benchmark (RTX 4070, `llama-server` CUDA 12.4, `--cache-reuse 256`):**
+  - **Path 2 (20 colloquial BR-PT sentences):** mean **`148.8 ms`**, p50 **`135.9 ms`**, p90 **`222.7 ms`**! Correctly resolved context-dependent homographs (`Olha o tamanho dessa manga!` → *"Wow, look at this mango!"* vs `Olha o rasgo nessa manga!` → *"Check out this rip in the sleeve!"*) and slang (`Beleza, pode deixar comigo.` → *"Sure thing, I got this."*, `Tô a fim de ficar em casa mesmo, tô quebrado.` → *"I want to stay home, I'm broke."*). Note: 3B occasionally misses subtle idioms (`Manda ver`, `Pois é`) — worth comparing Qwen3-4B / Qwen2.5-7B on the Predator server or desktop once tested.
+  - **Stage 3b (6 hover sense lookups):** mean **`841.4 ms`**, p50 **`832.3 ms`**; prompt should be tightened slightly so 3B defines the *clicked word* (`manga` = "mango" / "sleeve") rather than summarizing the whole sentence.
+  - **Stage 3a (`data/wiktextract_pt.db`):** Built from `kaikki.org` Portuguese dump (**270.6 MB**, **446,957 entries**, **1,039,301 inflection links**); live offline lookups **`0.06–0.29 ms`** with 0 VRAM.
+
+### Phase 4: Floating Dictionary & Linguistic Intelligence — Stage 3b Wired (Offline Wiktextract SQLite next)
+- [x] GPU-accelerated Vale Tudo floating card (`WordCardWindow.qml` + `App/views/subtitle_overlay.py`) with hover persistence, click-to-pin, single-line BR-PT IPA, and bounded scrollable `More details`.
+- [x] `App/services/br_spoken_lexicon.py` (53 BR-PT spoken reductions/slang/regional forms, MWE chunk detector, Wiktionary valency cleaner, context-aware sense ranker) wired into `SubtitleOverlay`.
+- [x] **M1 Stage 3b Contextual Sense Resolver:** Added `ISenseResolver` (`App/interfaces/sense_resolver.py`), `QwenSenseService` (`App/services/qwen_sense_service.py`) with deterministic anti-hallucination gate (blocks source-sentence duplication in `learning_example_pt`, strips `<think>` tags, marks `inferred=True`), `context_resolutions` SQLite cache, progressive `fast` → `enriched` updates with `request_id` staleness guard in `SubtitleOverlay`, and `tools/qwen_server.py` (launcher + health probe + 20-sentence BR-PT benchmark).
+- [x] **M2 Offline Stage 3a & Full Chunk Highlighting:** Added `tools/build_wiktextract_db.py` (`kaikki.org` Portuguese JSONL → compact indexed SQLite `data/wiktextract_pt.db` with `entries` + reverse `inflections` index), `App/services/wiktextract_service.py` (offline-first in `DefinitionService` with online fallback), and multi-word chunk span highlighting (`activeChunkWordIds` in `SubtitleOverlay` + `SubtitleBar.qml`).
+
+### Phase 5: BR Language v1.0 Anki Integration — M3 Implemented (live Anki verification pending)
+- [x] Frozen `BR::*` schemas, permanent decks, tag validator, and recommender in `App/models/br_anki_schema.py`.
+- [x] Live AnkiConnect schema verification (`verify_br_model`, `verify_br_decks`), duplicate check (`find_duplicates`), export-time duplicate recheck (`add_br_note`), and `store_media_file` across `anki_gateway.py`, `anki_service.py`, `anki_controller.py`, and `app_controller.py`.
+- [x] **M3 BR Language v1.0 Compliance & Scene Audio:** Added two-pass `has_learning_need=False` ("explain only") support, frozen `BR::Lexical` vs. `BR::Pattern` boundary (`is_productive_pattern`), Production eligibility gate (`validate_production_cue`), controlled taxonomy vocabulary + max-2 limit, in-memory `AudioCaptureLive.extract_wav_clip` (`±150 ms`), Scene Audio bar (Sentence/Word toggle + `▶ Play` preview + AnkiConnect upload) and built-in `"Subtitles to Anki"` fallback for new users without `BR::*` models in `App/views/deck_picker.py`.
+- [ ] Verify end-to-end export against the owner's live local Anki collection.
+
+### Phase 6: UI Revamp — Implemented (M4 Study View & Qwen Settings Done)
+- [x] GPU-accelerated Qt Quick (QML) companion window (`MainWindow.qml`), system tray icon, async model loading, dirty-config reload, single Settings route, `Preview overlay`, and Win32 dark-brush resize flicker fix (`native_effects.py`).
+- [x] **M4 Expanded Study View & Qwen Settings:** Upgraded Session view to a 2-tab virtualized Study view (`Dialogue` bilingual cards with timestamps + `Lookups` history with `In Anki` badges) and added the **Self-Hosted Qwen Server (llama.cpp)** configuration + live `Test` connection panel in Advanced Settings.
+
+### Phase 7: Stability & 60-Minute Proof — Pending
+- [x] Automated unit test suite green: 93/93 tests passing (`tests/`).
+- [ ] Run a 60-minute continuous film session verifying RAM, VRAM, CPU, thermals, partial→final stability, stale translation removal, hover/pinned card behavior, and live `BR::*` export.
+
+### Non-Goals
+- Paid/external translation or LLM APIs (DeepL, OpenAI, SaaS backends)
+- PyTorch, Stanza, Chromium (`QWebEngineView`), Electron, or giant spaCy `_lg` models
+- Automatic card generation or automatic morphology/choice sibling creation
+- Mutating live `BR::*` templates or bulk-migrating existing notes without backup and approval
+- Training/fine-tuning an LLM or building a bloated proficiency/CEFR tracker
+
+### Verification Gates
+No phase is complete until: (1) targeted `unittest` suite passes, (2) real WAV replay or live viewing session confirms behavior, (3) UI is visually verified, (4) memory/thread cleanup is checked, and (5) status is reported honestly.
+
+### Agent Operating Rules
+- **Read `DEVELOPMENT.md` first** — it is the single source of truth.
+- Never introduce paid/external APIs (DeepL, etc.), PyTorch, or Chromium.
+- Never alter `BR::*` fields/templates or auto-create cards without editable preview and user confirmation.
+- Views call `AppController` only; background threads emit Qt `Signal`s only.
+- Confirm before deleting files, renaming modules, or adding heavyweight dependencies.
+- Update `DEVELOPMENT.md` when architecture, schemas, or status change; do not create extra markdown files unless asked.
+

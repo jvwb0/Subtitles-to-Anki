@@ -31,3 +31,7 @@ Thumbs.db
 
 # Session recordings (wav + transcript)
 recordings/
+
+# Local offline lexical databases (built via tools/build_wiktextract_db.py)
+data/
+
