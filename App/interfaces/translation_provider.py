@@ -9,8 +9,18 @@ class ITranslationProvider(ABC):
         raise NotImplementedError
 
     @abstractmethod
-    def translate_async(self, text: str, callback):
-        """Debounced translate; `callback(translated_str)` fires on a BG thread."""
+    def translate_async(
+        self,
+        text: str,
+        callback,
+        preceding_context: list[str] | None = None,
+        following_context: list[str] | None = None,
+    ):
+        """Debounced translate; `callback(translated_str)` fires on a BG thread.
+
+        Context-aware providers use `preceding_context` (and optional
+        `following_context`) to interpret idioms, pronouns, and tone accurately.
+        """
         raise NotImplementedError
 
     @abstractmethod

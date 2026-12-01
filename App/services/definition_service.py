@@ -232,10 +232,24 @@ def _parse_inflection_base(definition: str) -> str | None:
 
 
 class DefinitionService(IDefinitionProvider):
-    """Thin OOP facade over the dictionary-lookup functions above."""
+    """Offline-first (Wiktextract SQLite) dictionary facade with online fallback."""
+
+    def __init__(self, offline_provider: IDefinitionProvider | None = None):
+        if offline_provider is None:
+            from services.wiktextract_service import WiktextractService
+            offline_provider = WiktextractService()
+        self._offline = offline_provider
 
     def fetch_definition(self, word: str, source_lang: str, target_lang: str) -> dict:
+        if self._offline is not None and self._offline.is_available(source_lang):
+            offline = self._offline.fetch_definition(word, source_lang, target_lang)
+            if not offline.get("error") and offline.get("definition"):
+                return offline
         return fetch_definition(word, source_lang, target_lang)
 
     def fetch_details(self, word: str, source_lang: str, target_lang: str) -> dict:
+        if self._offline is not None and self._offline.is_available(source_lang):
+            offline = self._offline.fetch_details(word, source_lang, target_lang)
+            if not offline.get("error") and offline.get("details"):
+                return offline
         return fetch_details(word, source_lang, target_lang)

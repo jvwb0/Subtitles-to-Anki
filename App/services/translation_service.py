@@ -33,7 +33,13 @@ class TranslationService(ITranslationProvider):
         with self._lock:
             self._source_lang = lang_code if lang_code != "en" else "auto"
 
-    def translate_async(self, text: str, callback):
+    def translate_async(
+        self,
+        text: str,
+        callback,
+        preceding_context: list[str] | None = None,
+        following_context: list[str] | None = None,
+    ):
         """Request translation of *text*.  Debounced: only the last call
         within DEBOUNCE_SEC actually fires.
         ``callback(translated_str)`` is called on a background thread."""
